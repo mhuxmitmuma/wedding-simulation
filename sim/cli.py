@@ -1,73 +1,49 @@
-"""Terminal version of the game: show the week, take assignments, advance.
+"""Terminal version of the game: show the week, take queue changes, advance.
 
 Run from the repo root with:  python -m sim.cli
 """
-import random
-
-from sim.models import Staff, Task, Wedding, GameState
-from sim.engine import advance_week, is_ready
-
-
-def demo_state(seed=1):
-    """A tiny game to play with: two staff, one wedding, five tasks."""
-    rng = random.Random(seed)
-    tasks = [
-        Task(id="venue", wedding_id="w1", skill="venue", effort_range=(40, 80), depends_on=[]),
-        Task(id="catering", wedding_id="w1", skill="catering", effort_range=(40, 60), depends_on=["venue"]),
-        Task(id="invites", wedding_id="w1", skill="design", effort_range=(20, 40), depends_on=[]),
-        Task(id="flowers", wedding_id="w1", skill="design", effort_range=(20, 40), depends_on=["venue"]),
-        Task(id="seating", wedding_id="w1", skill="design", effort_range=(10, 20), depends_on=["catering", "invites"]),
-    ]
-    for task in tasks:
-        task.effort_left = rng.randint(*task.effort_range)
-    wedding = Wedding(id="w1", fee=10_000, wedding_week=8, tasks=tasks)
-    staff = {
-        "Ana": Staff(name="Ana", hourly_rate=25, skills={"venue": 1.2, "catering": 0.8}),
-        "Ben": Staff(name="Ben", hourly_rate=20, skills={"design": 1.0}),
-    }
-    return GameState(weddings=[wedding], staff=staff, week=1, seed=seed)
-
-
-def find_task(state, task_id):
-    for wedding in state.weddings:
-        for task in wedding.tasks:
-            if task.id == task_id:
-                return wedding, task
-    return None, None
-
-
-def current_task(state, name):
-    """The unfinished task this staff member is on, or None."""
-    for wedding in state.weddings:
-        for task in wedding.tasks:
-            if task.done_week is None and name in task.assigned:
-                return task
-    return None
+from sim.engine import advance_week, is_ready, find_task, queue_task, unqueue_task, QUALITY_SKILLS
+from sim.scenarios import build_state, SEASON_WEEKS, TASK_NAMES, TIER_BASE
 
 
 def print_status(state):
-    print(f"\n=== Week {state.week} ===")
+    if state.week > SEASON_WEEKS:
+        print("\n=== Season over ===")
+    else:
+        print(f"\n=== Week {state.week} of {SEASON_WEEKS} ===")
     for wedding in state.weddings:
-        print(f"{wedding.id}: wedding in week {wedding.wedding_week}, "
+        print(f"Wedding {wedding.id}: week {wedding.wedding_week}, "
               f"fee ${wedding.fee:,.0f}, spent ${wedding.spent:,.0f}")
         for task in wedding.tasks:
+            due = wedding.wedding_week - task.lead
             if task.done_week is not None:
-                status = f"done (week {task.done_week})"
+                status = f"done week {task.done_week}"
+                if task.done_week > due:
+                    status += " (late)"
             elif is_ready(task, wedding):
-                status = f"{task.effort_left:g} effort left"
+                status = f"{task.effort_left:g}h left"
+                if state.week > due:
+                    status += " (late)"
             else:
                 status = f"waiting on {', '.join(task.depends_on)}"
+            extra = ""
+            if task.skill in QUALITY_SKILLS:
+                extra = f"  {task.tier}" + (f", {task.stars} stars" if task.stars else "")
             who = ", ".join(task.assigned) or "-"
-            print(f"  {task.id:<10} {task.skill:<9} {status:<30} staff: {who}")
-    print("Staff:", ", ".join(
-        f"{s.name} (${s.hourly_rate:g}/h, {s.skills})" for s in state.staff.values()))
+            print(f"  {wedding.id}:{task.id:<3} {TASK_NAMES[task.id]:<25} due wk {due:<3}"
+                  f"{status:<24} {who:<4}{extra}")
+    for name, staff in state.staff.items():
+        speed = max(staff.skills.values())
+        queue = " > ".join(state.queues.get(name, [])) or "(empty)"
+        print(f"  {name} (speed {speed:g}, ${staff.hourly_rate:g}/h): {queue}")
 
 
 HELP = """Commands:
-  assign <staff> <task>    put a staff member on a task
-  unassign <staff> <task>  take them off it
-  next                     play the week
-  quit                     stop"""
+  queue <staff> <task>    add a task to the end of someone's queue, e.g. queue Sam A:T1
+  unqueue <staff> <task>  take it out of their queue
+  tier <task> <tier>      set venue or catering spend: Budget, Standard or Premium
+  next                    play the week
+  quit                    stop"""
 
 
 def handle(state, line):
@@ -79,45 +55,41 @@ def handle(state, line):
     if cmd == "quit":
         return False
     if cmd == "next":
-        events = advance_week(state, random.Random(state.seed + state.week))
-        for event in events or ["Nothing finished this week."]:
+        for event in advance_week(state) or ["Nothing finished this week."]:
             print(" *", event)
         return True
-    if cmd in ("assign", "unassign") and len(parts) == 3:
-        name, task_id = parts[1], parts[2]
-        wedding, task = find_task(state, task_id)
+    if cmd in ("queue", "unqueue") and len(parts) == 3:
+        name, key = parts[1], parts[2].upper()
         if name not in state.staff:
             print(f"No staff member called {name}.")
-        elif task is None:
-            print(f"No task called {task_id}.")
-        elif cmd == "assign":
-            if task.done_week is not None:
-                print(f"{task_id} is already done.")
-            elif name in task.assigned:
-                print(f"{name} is already on {task_id}.")
-            elif task.assigned:
-                print(f"{task_id} already has {task.assigned[0]}. One person per task.")
-            elif current_task(state, name):
-                print(f"{name} is already on {current_task(state, name).id}. "
-                      f"Unassign them first.")
-            else:
-                task.assigned.append(name)
-                if not is_ready(task, wedding):
-                    print(f"Note: {task_id} is still waiting on earlier tasks, "
-                          f"so {name} won't make progress yet.")
-        elif name in task.assigned:
-            task.assigned.remove(name)
+            return True
+        try:
+            (queue_task if cmd == "queue" else unqueue_task)(state, name, key)
+        except ValueError as err:
+            print(err)
+        return True
+    if cmd == "tier" and len(parts) == 3:
+        key, tier = parts[1].upper(), parts[2].capitalize()
+        wedding, task = find_task(state, key)
+        if task is None:
+            print(f"No task called {key}.")
+        elif task.skill not in QUALITY_SKILLS:
+            print("Only venue and catering have a spend tier.")
+        elif tier not in TIER_BASE:
+            print(f"Tier must be one of {', '.join(TIER_BASE)}.")
+        elif task.done_week is not None:
+            print(f"{key} is already done, so its tier is fixed.")
         else:
-            print(f"{name} isn't on {task_id}.")
+            task.tier = tier
         return True
     print(HELP)
     return True
 
 
 def main():
-    state = demo_state()
+    state = build_state()
     print(HELP)
-    while True:
+    while state.week <= SEASON_WEEKS:
         print_status(state)
         try:
             line = input("> ")
@@ -125,6 +97,8 @@ def main():
             break
         if not handle(state, line):
             break
+    else:
+        print_status(state)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,8 @@ class Task:
     assigned: list[str] = field(default_factory=list)
     done_week: int | None = None
     stars: int | None = None     # only venue and catering use this
+    tier: str = "Standard"       # spend tier: Budget, Standard or Premium
+    lead: int = 0                # due this many weeks before the wedding week
 
 @dataclass
 class Wedding:
@@ -34,3 +36,4 @@ class GameState:
     staff: dict[str, Staff]
     week: int = 1
     seed: int = 0
+    queues: dict[str, list[str]] = field(default_factory=dict)  # staff name -> task keys, in work order
