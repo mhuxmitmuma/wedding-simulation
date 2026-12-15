@@ -1,0 +1,216 @@
+/* Wedding Simulation: starter stylesheet (Champagne and Sage, soft stationery look).
+   Colours, corners and fonts here follow the project's UI style guide. */
+
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#FBF8F2, #1B1D1A);         /* ivory paper */
+  --panel: light-dark(#FFFFFF, #242723);
+  --ink: light-dark(#2B2A27, #ECE9E2);
+  --muted: light-dark(#6B675F, #A9A59C);
+  --line: light-dark(#E6E0D4, #3A3E38);
+  --primary: light-dark(#4F6B55, #9DBBA3);    /* sage */
+  --on-primary: light-dark(#FFFFFF, #142017);
+  --tint: light-dark(#E5EDE6, #2C3A2F);
+  --accent: #C8A96A;                          /* champagne, decoration only */
+  --blush: light-dark(#F4E4E1, #3B2C2A);
+
+  /* One muted colour per wedding, always shown with its letter */
+  --wed-a: light-dark(#A86F7A, #D6A1AB);      /* dusty rose */
+  --wed-a-bg: light-dark(#F6E8EA, #3A2A2D);
+  --wed-b: light-dark(#5B7F92, #9CC0D2);      /* slate blue */
+  --wed-b-bg: light-dark(#E4EEF3, #26343B);
+  --wed-c: light-dark(#94773D, #D4B77C);      /* antique gold */
+  --wed-c-bg: light-dark(#F3ECDD, #3A3325);
+
+  /* Status badges: icon + word, never colour alone */
+  --ok-ink: light-dark(#2A6B5C, #8FD3C1);   --ok-bg: light-dark(#E0F0EB, #1F3A33);
+  --done-ink: light-dark(#4F6B55, #A9C9AF); --done-bg: light-dark(#E5EDE6, #2C3A2F);
+  --risk-ink: light-dark(#8A5A12, #E9C07A); --risk-bg: light-dark(#FBEFD9, #3D311C);
+  --late-ink: light-dark(#9A3B3B, #F0A3A3); --late-bg: light-dark(#F8E3E1, #402624);
+  --wait-ink: light-dark(#5F5C55, #B8B4AB); --wait-bg: light-dark(#EEEBE5, #30322F);
+
+  --radius: 6px;
+  --radius-badge: 4px;
+  --serif: "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
+
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); overflow-x: clip; }
+h1, h2, h3, .dial b, .big, .price { font-variant-numeric: lining-nums; }
+h1, h2, h3 { font-family: var(--serif); font-weight: 600; line-height: 1.1; margin: 0; }
+h1 { font-size: clamp(28px, 4vw, 40px); }
+h2 { font-size: 26px; }
+h3 { font-size: 21px; }
+p { margin: 0; }
+a { color: var(--primary); }
+.scroll { overflow-x: auto; }
+.muted { color: var(--muted); }
+.num { font-variant-numeric: tabular-nums; }
+svg.i { width: 15px; height: 15px; flex: none; vertical-align: -2px; }
+
+/* --- Mockup screen switcher (not part of the game) --------------------------- */
+.mocknav { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 20px;
+  background: var(--tint); border-bottom: 1px solid var(--line); font-size: 13px; }
+.mocknav span { color: var(--muted); margin-inline-end: 4px; }
+.mocknav a { padding: 6px 10px; border-radius: var(--radius); text-decoration: none; color: var(--ink); }
+.mocknav a[aria-current=page] { background: var(--primary); color: var(--on-primary); }
+
+/* --- Top bar ------------------------------------------------------------------ */
+.top { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: center; justify-content: space-between;
+  padding: 18px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand .rings { color: var(--accent); width: 34px; height: 34px; }
+.brand small { display: block; color: var(--muted); font-size: 13px; }
+.week { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.weekbar { display: flex; gap: 3px; }
+.weekbar i { width: 14px; height: 8px; border-radius: 2px; background: var(--line); }
+.weekbar i.past { background: var(--primary); }
+.weekbar i.now { background: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }
+.weekbar i.wa { box-shadow: inset 0 -3px var(--wed-a); }
+.weekbar i.wb { box-shadow: inset 0 -3px var(--wed-b); }
+.stats { display: flex; gap: 22px; flex-wrap: wrap; }
+.stat b { display: block; font-size: 18px; }
+.stat span { font-size: 12px; color: var(--muted); }
+
+/* --- Buttons -------------------------------------------------------------------- */
+button, .btn { font: inherit; min-height: 40px; padding: 8px 16px; border-radius: var(--radius); cursor: pointer;
+  border: 1px solid var(--primary); background: var(--panel); color: var(--primary); font-weight: 600; }
+button.primary { background: var(--primary); color: var(--on-primary); }
+button.quiet { border-color: var(--line); color: var(--ink); font-weight: 500; }
+button.small { min-height: 32px; padding: 4px 10px; font-size: 13px; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* --- Layout ---------------------------------------------------------------------- */
+main { max-width: 1320px; margin: 0 auto; padding: 20px; display: grid; gap: 20px; }
+.weddings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+.work { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
+@media (max-width: 960px) { .work { grid-template-columns: minmax(0, 1fr); } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+.panel > header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+
+/* --- Wedding cards --------------------------------------------------------------- */
+.wcard { border-top: 4px solid var(--w); }
+.wcard .row { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
+.wcard dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 14px 0; }
+.wcard dt { font-size: 12px; color: var(--muted); }
+.wcard dd { margin: 0; font-weight: 600; }
+.meter { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--w); }
+.wcard .foot { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-top: 6px; gap: 8px; flex-wrap: wrap; }
+
+/* Wedding letter chip */
+.wed { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700;
+  border-radius: var(--radius-badge); padding: 1px 7px; color: var(--w); background: var(--wbg); white-space: nowrap; }
+.wed.lg { font-family: var(--serif); font-size: 22px; padding: 0 10px; }
+.A { --w: var(--wed-a); --wbg: var(--wed-a-bg); }
+.B { --w: var(--wed-b); --wbg: var(--wed-b-bg); }
+.C { --w: var(--wed-c); --wbg: var(--wed-c-bg); }
+
+/* --- Status badges ------------------------------------------------------------------ */
+.badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: var(--radius-badge);
+  font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--c); background: var(--b); }
+.s-done { --c: var(--done-ink); --b: var(--done-bg); }
+.s-ok { --c: var(--ok-ink); --b: var(--ok-bg); }
+.s-risk { --c: var(--risk-ink); --b: var(--risk-bg); }
+.s-late { --c: var(--late-ink); --b: var(--late-bg); }
+.s-wait { --c: var(--wait-ink); --b: var(--wait-bg); }
+.req { display: inline-flex; align-items: center; gap: 3px; color: var(--accent); font-size: 12px; font-weight: 600; }
+.req svg { color: var(--accent); }
+
+/* --- Task table --------------------------------------------------------------------- */
+table { width: 100%; border-collapse: collapse; }
+th { text-align: start; font-size: 12px; font-weight: 600; color: var(--muted); padding: 8px; border-bottom: 1px solid var(--line); }
+td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+tr.group td { background: var(--wbg); color: var(--w); font-weight: 700; padding: 6px 8px; }
+td.task b { font-weight: 600; }
+td.task small { display: block; color: var(--muted); font-size: 12px; }
+.filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.filters button[aria-pressed=true] { background: var(--tint); }
+.who { display: inline-flex; align-items: center; gap: 6px; }
+.av { width: 24px; height: 24px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700;
+  background: var(--tint); color: var(--primary); flex: none; }
+
+/* --- Staff panel ------------------------------------------------------------------ */
+.staff { display: grid; gap: 14px; }
+.person { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
+.person .head { display: flex; align-items: center; gap: 10px; }
+.person .head .av { width: 36px; height: 36px; font-size: 14px; }
+.person .head div { flex: 1; }
+.person .head small { display: block; color: var(--muted); font-size: 12px; }
+.hours { margin: 10px 0 4px; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+.hours + .meter i { background: var(--primary); }
+.queue { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 4px; counter-reset: q; }
+.queue li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--bg); border-radius: var(--radius-badge); font-size: 13px; counter-increment: q; }
+.queue li::before { content: counter(q); color: var(--muted); font-size: 12px; width: 12px; }
+.queue li span.t { flex: 1; }
+.person .tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.toggle i { width: 34px; height: 20px; border-radius: 10px; background: var(--line); position: relative; }
+.toggle i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--panel); }
+.toggle.on i { background: var(--primary); }
+.toggle.on i::after { left: 16px; }
+
+/* --- Event log ---------------------------------------------------------------------- */
+.log { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 14px; }
+.log li { display: flex; gap: 8px; align-items: start; }
+.log li svg { margin-top: 3px; color: var(--muted); }
+
+/* --- Dialogs (choice, wedding check) ------------------------------------------------- */
+.overlay { position: fixed; inset: 0; background: rgb(40 38 34 / .45); display: none; place-items: center; padding: 16px; z-index: 10; overflow-y: auto; }
+.overlay.show { display: grid; }
+.dialog { background: var(--panel); border-radius: var(--radius); max-width: 640px; width: 100%; padding: 24px; box-shadow: 0 20px 50px rgb(0 0 0 / .25);
+  border-top: 4px solid var(--w, var(--accent)); }
+.dialog > p { margin: 8px 0 18px; color: var(--muted); }
+.options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; }
+.option { border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 10px; align-content: start; }
+.option.pick { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+.option .price { font-size: 26px; font-family: var(--serif); font-weight: 600; }
+.stars { display: inline-flex; gap: 2px; color: var(--accent); align-items: center; }
+.stars svg { width: 18px; height: 18px; }
+.stars b { color: var(--ink); margin-inline-start: 6px; font-size: 14px; }
+.option ul { margin: 0; padding-inline-start: 18px; font-size: 13px; color: var(--muted); }
+.dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+.missing { display: grid; gap: 6px; margin: 0 0 16px; padding: 0; list-style: none; }
+.missing li { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 10px; background: var(--bg); border-radius: var(--radius-badge); flex-wrap: wrap; }
+
+/* --- Happiness card and season results ----------------------------------------------- */
+.page { max-width: 980px; margin: 0 auto; padding: 28px 20px 48px; display: grid; gap: 20px; }
+.card-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 24px; align-items: center; border-top: 4px solid var(--w); }
+@media (max-width: 600px) { .card-hero { grid-template-columns: minmax(0, 1fr); } }
+.dial { width: 150px; height: 150px; border-radius: 50%; display: grid; place-items: center;
+  background: conic-gradient(var(--primary) calc(var(--v) * 1%), var(--tint) 0); }
+.dial div { width: 116px; height: 116px; border-radius: 50%; background: var(--panel); display: grid; place-items: center; text-align: center; }
+.dial b { font-family: var(--serif); font-size: 44px; line-height: 1; }
+.dial span { font-size: 12px; color: var(--muted); }
+.scores { display: grid; gap: 10px; }
+.score { display: grid; grid-template-columns: minmax(0, 1fr) 70px; gap: 4px 12px; align-items: center; }
+.score .bar { grid-column: 1 / -1; height: 8px; background: var(--tint); border-radius: 4px; overflow: hidden; }
+.score .bar i { display: block; height: 100%; background: var(--primary); }
+.score.neg .bar i { background: var(--late-ink); }
+.score em { font-style: normal; text-align: end; font-weight: 600; }
+.timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.timeline li { display: grid; grid-template-columns: 56px 20px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.timeline time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px; }
+.money td:last-child, .money th:last-child { text-align: end; font-variant-numeric: tabular-nums; }
+.money tr.total td { font-weight: 700; border-bottom: 0; }
+.big { font-family: var(--serif); font-size: 44px; font-weight: 600; line-height: 1; }
+
+.screen[hidden] { display: none; }
+
+@media (max-width: 600px) {
+  table { font-size: 13px; }
+  .stack thead { display: none; }
+  .stack tr { display: grid; padding-block: 8px; border-bottom: 1px solid var(--line); }
+  .stack tr.group { padding: 0; }
+  .stack td { display: flow-root; border: 0; padding: 3px 0; padding-inline-start: 7em; text-align: start; }
+  .stack tr.group td { padding: 6px 8px; }
+  .stack td::before { content: attr(data-l); float: inline-start; width: 6.5em; margin-inline-start: -7em; color: var(--muted); font-size: 12px; }
+  .stack tr.group td::before { content: none; }
+  .stack td:empty { display: none; }
+  .wcard dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: no-preference) { .toggle i::after { transition: left .15s; } }

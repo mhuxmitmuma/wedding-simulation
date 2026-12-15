@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wedding Simulation mockup</title>
+<meta name="claude:search" content="A static visual mockup of a wedding-planning business simulation game. It shows the weekly dashboard with two weddings, a twelve-task plan with status badges and staff work queues, plus popups for choosing a venue or caterer and deciding whether to postpone, a happiness scorecard after the wedding day and season results. Soft stationery look in ivory, sage and champagne with serif headings. Nothing is functional; sample data only.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5l9 16H3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.2v.1" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-late" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v6M12 16.3v.1" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z" fill="currentColor"/></symbol>
+  <symbol id="i-star-o" viewBox="0 0 24 24"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  <symbol id="i-star-h" viewBox="0 0 24 24"><defs><clipPath id="half"><rect width="12" height="24"/></clipPath></defs><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path clip-path="url(#half)" d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z" fill="currentColor"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M6 4h9l3 3v13H6z M9 10h6M9 14h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-rings" viewBox="0 0 48 48"><circle cx="18" cy="28" r="11" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="30" cy="28" r="11" fill="none" stroke="currentColor" stroke-width="3"/><path d="M27 10l3-4 3 4-3 3z" fill="currentColor"/></symbol>
+</svg>
+
+<nav class="mocknav" aria-label="Mockup screens">
+  <span>Mockup screens:</span>
+  <a href="#dashboard">Weekly dashboard</a>
+  <a href="#choice">Catering choice</a>
+  <a href="#check">Wedding week check</a>
+  <a href="#happiness">Happiness card</a>
+  <a href="#season">Season results</a>
+</nav>
+
+<!-- =================== Weekly dashboard =================== -->
+<section class="screen" id="s-dashboard">
+  <header class="top">
+    <div class="brand">
+      <svg class="rings" aria-hidden="true"><use href="#i-rings"/></svg>
+      <div><h1>Week 4 of 12</h1><small>Spring season · Sample data, nothing is clickable yet</small></div>
+    </div>
+    <div class="week">
+      <div class="weekbar" id="weekbar" aria-label="Season weeks: week 4 now, wedding A in week 6, wedding B in week 9"></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><b class="num">$14,820</b><span>Spent so far</span></div>
+      <div class="stat"><b class="num">$60,000</b><span>Fees booked</span></div>
+      <div class="stat"><b class="num">0 of 2</b><span>Weddings held</span></div>
+    </div>
+    <button class="primary">End week 4</button>
+  </header>
+
+  <main>
+    <div class="weddings" id="weddings"></div>
+
+    <div class="work">
+      <section class="panel" aria-labelledby="tasks-h">
+        <header>
+          <h2 id="tasks-h">Tasks</h2>
+          <div class="filters" role="group" aria-label="Show">
+            <button class="small quiet" aria-pressed="true">All</button>
+            <button class="small quiet" aria-pressed="false">Wedding A</button>
+            <button class="small quiet" aria-pressed="false">Wedding B</button>
+            <button class="small quiet" aria-pressed="false">Needs attention</button>
+          </div>
+        </header>
+        <div class="scroll">
+          <table class="stack">
+            <thead><tr><th>Task</th><th>Skill</th><th>Hours left</th><th>Due</th><th>Assigned</th><th>Status</th></tr></thead>
+            <tbody id="tasks"></tbody>
+          </table>
+        </div>
+        <p class="muted" style="font-size:13px;margin-top:10px"><span class="req"><svg class="i"><use href="#i-star"/></svg>Required</span> the wedding fails if this isn't finished by the wedding week.</p>
+      </section>
+
+      <aside class="panel" aria-labelledby="staff-h">
+        <header><h2 id="staff-h">Staff</h2><span class="muted" style="font-size:13px">Drag tasks to reorder</span></header>
+        <div class="staff" id="staff"></div>
+      </aside>
+    </div>
+
+    <section class="panel" aria-labelledby="log-h">
+      <header><h3 id="log-h">Last week</h3></header>
+      <ul class="log" id="log"></ul>
+    </section>
+  </main>
+
+  <!-- Catering choice popup -->
+  <div class="overlay" id="o-choice" role="dialog" aria-modal="true" aria-labelledby="choice-h">
+    <div class="dialog A">
+      <span class="wed A">A · 80 guests</span>
+      <h2 id="choice-h" style="margin-top:10px">Catering and tasting is done. Pick a caterer.</h2>
+      <p>The search finished one week late, so both prices include a 10% rush markup. Extra search hours added 0.2 stars.</p>
+      <div class="options" id="options"></div>
+      <div class="actions"><button class="quiet">Decide later</button><button class="primary">Book option 1</button></div>
+    </div>
+  </div>
+
+  <!-- Wedding week check popup -->
+  <div class="overlay" id="o-check" role="dialog" aria-modal="true" aria-labelledby="check-h">
+    <div class="dialog A">
+      <span class="wed A">A · Week 6</span>
+      <h2 id="check-h" style="margin-top:10px">Wedding A is this week, but two tasks aren't finished</h2>
+      <p>Neither is required, so the wedding can go ahead. Each unfinished task will cause a problem on the day.</p>
+      <ul class="missing">
+        <li><span><b>T9 Photographer</b> <span class="muted">· 2 hours left</span></span><span class="badge s-late"><svg class="i"><use href="#i-late"/></svg>Late</span></li>
+        <li><span><b>T11 Day-of run sheet</b> <span class="muted">· 5 hours left</span></span><span class="badge s-late"><svg class="i"><use href="#i-late"/></svg>Late</span></li>
+      </ul>
+      <div class="options">
+        <div class="option">
+          <h3>Postpone one week</h3>
+          <div class="price num">$2,400</div>
+          <ul><li>Moves the wedding to week 7</li><li>−5 happiness</li><li>Postponements used: 0 of 2</li></ul>
+          <button>Postpone</button>
+        </div>
+        <div class="option pick">
+          <h3>Go ahead</h3>
+          <div class="price num">From $1,000</div>
+          <ul><li>2 problems on the day</li><li>Each fix costs at least $500</li><li>Late tasks score half points</li></ul>
+          <button class="primary">Hold the wedding</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- =================== Happiness card =================== -->
+<section class="screen" id="s-happiness" hidden>
+  <div class="page">
+    <div class="panel card-hero A">
+      <div class="dial" style="--v:72"><div><span>Happiness</span><b class="num">72</b><span>of 100</span></div></div>
+      <div>
+        <span class="wed A">Wedding A · Week 6</span>
+        <h1 style="margin:10px 0 6px">A lovely day, with two hiccups</h1>
+        <p class="muted">80 guests. The venue and dinner went to plan; no photographer and no run sheet cost points and $1,000 in fixes.</p>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <section class="panel">
+        <header><h2>Score</h2></header>
+        <div class="scores" id="scores"></div>
+        <p class="muted" style="font-size:12px;margin-top:12px">Rows marked "placeholder" stand in for scoring that isn't designed yet.</p>
+      </section>
+      <section class="panel">
+        <header><h2>On the day</h2></header>
+        <ol class="timeline" id="day"></ol>
+      </section>
+    </div>
+
+    <section class="panel">
+      <header><h2>Wedding A money</h2></header>
+      <table class="money"><tbody id="money-a"></tbody></table>
+    </section>
+    <div style="display:flex;justify-content:flex-end"><button class="primary">Back to week 7</button></div>
+  </div>
+</section>
+
+<!-- =================== Season results =================== -->
+<section class="screen" id="s-season" hidden>
+  <div class="page">
+    <div class="panel" style="border-top:4px solid var(--accent)">
+      <span class="muted">Season over · 12 weeks</span>
+      <h1 style="margin:8px 0 14px">Two happy couples and a $7,280 profit</h1>
+      <div class="stats">
+        <div class="stat"><b class="big num">$7,280</b><span>Season profit, 12% of fees</span></div>
+        <div class="stat"><b class="big num">78</b><span>Average happiness</span></div>
+        <div class="stat"><b class="big num">0</b><span>Weddings postponed</span></div>
+      </div>
+    </div>
+
+    <section class="panel">
+      <header><h2>Happiness by wedding</h2></header>
+      <div class="scores" id="season-bars"></div>
+    </section>
+
+    <section class="panel">
+      <header><h2>Money by wedding</h2></header>
+      <div class="scroll">
+        <table class="stack">
+          <thead><tr><th>Wedding</th><th>Week</th><th>Guests</th><th>Fee</th><th>Costs</th><th>Profit</th></tr></thead>
+          <tbody id="season-table"></tbody>
+        </table>
+      </div>
+    </section>
+    <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap"><button class="quiet">See week by week</button><button class="primary">Play another season</button></div>
+  </div>
+</section>
+
+<script>
+{
+  const icon = id => `<svg class="i" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+  const STATUS = {
+    done: ['s-done', 'check', 'Done'], ok: ['s-ok', 'clock', 'On track'], risk: ['s-risk', 'alert', 'At risk'],
+    late: ['s-late', 'late', 'Late'], wait: ['s-wait', 'lock', 'Waiting'], todo: ['s-wait', 'dot', 'Not started'],
+  };
+  const badge = (s, extra = '') => { const [c, i, w] = STATUS[s]; return `<span class="badge ${c}">${icon(i)}${w}${extra}</span>`; };
+  const initials = n => n ? `<span class="who"><span class="av">${n[0]}</span>${n}</span>` : '<span class="muted">Nobody</span>';
+  const stars = v => { let h = ''; for (let k = 1; k <= 5; k++) h += icon(v >= k ? 'star' : v >= k - .5 ? 'star-h' : 'star-o'); return `<span class="stars" aria-label="${v} stars">${h}<b>${v}</b></span>`; };
+
+  // Week strip
+  document.getElementById('weekbar').innerHTML = Array.from({ length: 12 }, (_, k) => {
+    const w = k + 1; const cls = [w < 4 ? 'past' : w === 4 ? 'now' : '', w === 6 ? 'wa' : '', w === 9 ? 'wb' : ''].join(' ');
+    return `<i class="${cls}" title="Week ${w}"></i>`;
+  }).join('');
+
+  // Weddings
+  const weddings = [
+    { id: 'A', week: 6, guests: 80, fee: '$24,000', done: 3, pct: 38, state: 'risk', note: '3 tasks late', venue: '4 stars, $7,560' },
+    { id: 'B', week: 9, guests: 150, fee: '$36,000', done: 0, pct: 6, state: 'ok', note: 'Client brief due week 4', venue: 'Not booked' },
+  ];
+  document.getElementById('weddings').innerHTML = weddings.map(w => `
+    <article class="panel wcard ${w.id}">
+      <div class="row"><span class="wed lg ${w.id}">${w.id}</span><h2 style="flex:1">Wedding ${w.id}</h2>${badge(w.state)}</div>
+      <dl>
+        <div><dt>Wedding week</dt><dd class="num">${w.week} <span class="muted" style="font-weight:400">(in ${w.week - 4})</span></dd></div>
+        <div><dt>Guests</dt><dd class="num">${w.guests}</dd></div>
+        <div><dt>Fee</dt><dd class="num">${w.fee}</dd></div>
+        <div><dt>Venue</dt><dd>${w.venue}</dd></div>
+      </dl>
+      <div class="meter" role="img" aria-label="${w.pct}% of work done"><i style="width:${w.pct}%"></i></div>
+      <div class="foot"><span>${w.done} of 12 tasks done · ${w.pct}% of hours</span><span>${w.note}</span></div>
+    </article>`).join('');
+
+  // Tasks: wedding, id, name, skill, hours left, due week, who, status, required, note
+  const tasks = [
+    ['A', 'T1', 'Client brief', 'Planning', 0, 1, 'Pat', 'done', 1],
+    ['A', 'T2', 'Guest list', 'Planning', 0, 2, 'Jo', 'done', 0],
+    ['A', 'T3', 'Venue search and booking', 'Venue', 0, 2, 'Sam', 'done', 1, 'Booked 4 stars, finished 1 week late'],
+    ['A', 'T4', 'Officiant and license', 'Planning', 3, 4, 'Pat', 'ok', 1],
+    ['A', 'T5', 'Catering and tasting', 'Catering', 9, 3, 'Sam', 'late', 1, 'Two options when finished'],
+    ['A', 'T6', 'Invitations', 'Design', 6, 3, 'Jo', 'late', 0],
+    ['A', 'T7', 'Decor and florals', 'Design', 14, 4, 'Sam', 'risk', 0, '2nd in Sam’s queue'],
+    ['A', 'T8', 'Music and entertainment', 'Entertainment', 8, 4, 'Jo', 'risk', 0, 'Jo is unskilled here (half speed)'],
+    ['A', 'T9', 'Photographer', 'Entertainment', 6, 4, '', 'risk', 0],
+    ['A', 'T10', 'Final headcount', 'Catering', 5, 5, '', 'wait', 0, 'Needs T5, T6'],
+    ['A', 'T11', 'Day-of run sheet', 'Planning', 11, 5, '', 'wait', 0, 'Needs T7 to T10'],
+    ['A', 'T12', 'Final confirmations', 'Planning', 6, 6, '', 'wait', 0, 'Needs T4, T11'],
+    ['B', 'T1', 'Client brief', 'Planning', 2, 4, 'Pat', 'ok', 1],
+    ['B', 'T2', 'Guest list', 'Planning', 7, 5, '', 'wait', 0, 'Needs T1'],
+    ['B', 'T3', 'Venue search and booking', 'Venue', 31, 5, '', 'wait', 1, 'Needs T1'],
+    ['B', 'T4', 'Officiant and license', 'Planning', 5, 7, '', 'wait', 1, 'Needs T1'],
+    ['B', 'T5', 'Catering and tasting', 'Catering', 22, 6, '', 'wait', 1, 'Needs T3'],
+    ['B', 'T6', 'Invitations', 'Design', 12, 6, '', 'wait', 0, 'Needs T2, T3'],
+  ];
+  let last = '';
+  document.getElementById('tasks').innerHTML = tasks.map(([w, id, name, skill, left, due, who, st, req, note]) => {
+    let g = '';
+    if (w !== last) { last = w; g = `<tr class="group ${w}"><td colspan="6"><span class="wed ${w}">${w}</span> Wedding ${w} · week ${w === 'A' ? 6 : 9}</td></tr>`; }
+    const lateBy = st === 'late' ? ` · ${4 - due} wk` : '';
+    return g + `<tr>
+      <td class="task"><b>${id} ${name}</b>${req ? ` <span class="req">${icon('star')}Required</span>` : ''}${note ? `<small>${note}</small>` : ''}</td>
+      <td>${skill}</td><td class="num">${left ? left + ' h' : '—'}</td><td class="num">Week ${due}</td>
+      <td>${initials(who)}</td><td>${badge(st, lateBy)}</td></tr>`;
+  }).join('') + `<tr><td colspan="6" class="muted" style="font-size:13px">Wedding B tasks T7 to T12 are waiting on earlier tasks.</td></tr>`;
+
+  // Staff
+  const staff = [
+    { n: 'Sam', role: 'Senior planner', speed: 1.5, rate: 60, used: 50, max: 50, ot: true, tr: 0, q: [['A', 'T5 Catering and tasting'], ['A', 'T7 Decor and florals']] },
+    { n: 'Pat', role: 'Planner', speed: 1.3, rate: 50, used: 32, max: 40, ot: false, tr: 1, q: [['A', 'T4 Officiant and license'], ['B', 'T1 Client brief']] },
+    { n: 'Jo', role: 'Junior planner', speed: 1.0, rate: 30, used: 40, max: 40, ot: false, tr: 0, q: [['A', 'T6 Invitations'], ['A', 'T8 Music and entertainment']] },
+  ];
+  document.getElementById('staff').innerHTML = staff.map(p => `
+    <div class="person">
+      <div class="head"><span class="av">${p.n[0]}</span><div><b>${p.n}</b><small>${p.role} · speed ${p.speed} · $${p.rate}/h</small></div></div>
+      <div class="hours"><span>Planned this week</span><span class="num">${p.used} of ${p.max} h</span></div>
+      <div class="meter"><i style="width:${p.used / p.max * 100}%"></i></div>
+      <ol class="queue">${p.q.map(([w, t]) => `<li><span class="wed ${w}">${w}</span><span class="t">${t}</span></li>`).join('')}</ol>
+      <div class="tools">
+        <span class="toggle ${p.ot ? 'on' : ''}" role="switch" aria-checked="${p.ot}" tabindex="0"><i></i>Overtime</span>
+        <span style="flex:1"></span>
+        <button class="small quiet">Train (${p.tr} of 2)</button>
+        <button class="small">Assign</button>
+      </div>
+    </div>`).join('');
+
+  // Event log
+  const log = [
+    ['A', 'check', 'Venue search finished, one week late. Booked 4 stars for $7,560 (10% rush).'],
+    ['A', 'check', 'Guest list finished on time.'],
+    ['A', 'late', 'Catering and Invitations missed their week 3 due date.'],
+    ['', 'clock', 'Sam worked 50 hours, 10 of them overtime ($900 extra).'],
+  ];
+  document.getElementById('log').innerHTML = log.map(([w, i, t]) => `<li>${icon(i)}${w ? `<span class="wed ${w}">${w}</span>` : ''}<span>${t}</span></li>`).join('');
+
+  // Catering options
+  const options = [
+    { k: 1, s: 4, price: '$6,540', per: '$82 per guest', pts: ['Nicer food, happier guests', 'Includes 10% rush markup'], pick: true },
+    { k: 2, s: 2.5, price: '$3,460', per: '$43 per guest', pts: ['Saves $3,080', 'Includes 10% rush markup'] },
+  ];
+  document.getElementById('options').innerHTML = options.map(o => `
+    <div class="option ${o.pick ? 'pick' : ''}">
+      <span class="muted" style="font-size:13px">Option ${o.k}</span>
+      ${stars(o.s)}
+      <div><div class="price num">${o.price}</div><span class="muted" style="font-size:13px">${o.per}</span></div>
+      <ul>${o.pts.map(p => `<li>${p}</li>`).join('')}</ul>
+    </div>`).join('');
+
+  // Happiness score rows: label, value, max, note
+  const scores = [
+    ['Tasks finished on time', 28.5, 40, 'Required 4 pts, optional 3, late tasks half'],
+    ['Look and feel', 6, 6, 'Decor and music finished'],
+    ['Venue and food quality', 22, 30, 'placeholder'],
+    ['Day ran smoothly', 15.5, 24, 'placeholder; 2 problems fixed'],
+    ['Postponing', 0, 5, 'Not postponed', true],
+  ];
+  document.getElementById('scores').innerHTML = scores.map(([l, v, m, n, neg]) => `
+    <div class="score ${neg ? 'neg' : ''}"><span>${l} <small class="muted">· ${n}</small></span><em class="num">${neg ? (v ? '−' + v : '0') : v + ' / ' + m}</em>
+    <div class="bar"><i style="width:${v / m * 100}%"></i></div></div>`).join('');
+
+  const day = [
+    ['12:00', 'check', 'Venue opens', 'T3 booked'],
+    ['13:30', 'check', 'Officiant arrives', 'T4 finished'],
+    ['14:00', 'check', 'Guests arrive', 'Guest list checked'],
+    ['15:00', 'check', 'Ceremony', 'On time'],
+    ['16:00', 'alert', 'Photos: no photographer booked', 'Fixed for $500'],
+    ['17:30', 'check', 'Dinner', '4-star caterer'],
+    ['19:00', 'alert', 'First dance: no run sheet, DJ starts late', 'Fixed for $500'],
+    ['21:00', 'check', 'Send-off', 'On time'],
+  ];
+  document.getElementById('day').innerHTML = day.map(([t, i, what, note]) => `
+    <li><time>${t}</time><span style="color:var(--${i === 'check' ? 'ok' : 'risk'}-ink)">${icon(i)}</span><span>${what}</span>
+    ${note ? `<span class="badge ${i === 'check' ? 's-ok' : 's-risk'}">${i === 'check' ? icon('check') + 'OK' : icon('alert') + 'Problem'}</span>` : '<span></span>'}</li>`).join('');
+
+  const money = [['Fee from the couple', '$24,000'], ['Venue (4 stars)', '−$7,560'], ['Catering (4 stars)', '−$6,540'],
+    ['Staff wages for this wedding', '−$6,420'], ['Fixes on the day', '−$1,000']];
+  document.getElementById('money-a').innerHTML = money.map(([l, v]) => `<tr><td>${l}</td><td>${v}</td></tr>`).join('') +
+    `<tr class="total"><td>Profit</td><td>$2,480</td></tr>`;
+
+  // Season
+  const season = [['A', 6, 80, '$24,000', '$21,520', '$2,480', 72], ['B', 9, 150, '$36,000', '$31,200', '$4,800', 84]];
+  document.getElementById('season-bars').innerHTML = season.map(([w, , , , , , h]) => `
+    <div class="score ${w}"><span><span class="wed ${w}">${w}</span> Wedding ${w}</span><em class="num">${h}</em>
+    <div class="bar"><i style="width:${h}%;background:var(--w)"></i></div></div>`).join('');
+  document.getElementById('season-table').innerHTML = season.map(([w, wk, g, fee, cost, p]) => `
+    <tr><td><span class="wed ${w}">${w}</span></td><td class="num">${wk}</td><td class="num">${g}</td><td class="num">${fee}</td><td class="num">${cost}</td><td class="num"><b>${p}</b></td></tr>`).join('') +
+    `<tr><td><b>Season</b></td><td></td><td class="num">230</td><td class="num">$60,000</td><td class="num">$52,720</td><td class="num"><b>$7,280</b></td></tr>`;
+
+  // Screen switcher (mockup only)
+  const show = () => {
+    const h = location.hash.slice(1) || 'dashboard';
+    const page = ['happiness', 'season'].includes(h) ? h : 'dashboard';
+    for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== 's-' + page;
+    document.getElementById('o-choice').classList.toggle('show', h === 'choice');
+    document.getElementById('o-check').classList.toggle('show', h === 'check');
+    for (const a of document.querySelectorAll('.mocknav a')) a.toggleAttribute('aria-current', a.hash === '#' + h), a.hash === '#' + h && a.setAttribute('aria-current', 'page');
+    window.scrollTo(0, 0);
+  };
+  addEventListener('hashchange', show);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && ['#choice', '#check'].includes(location.hash)) location.hash = 'dashboard'; });
+  show();
+}
+</script>
+</body>
+</html>
