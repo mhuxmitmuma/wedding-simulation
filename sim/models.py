@@ -6,6 +6,7 @@ class Staff:
     name: str
     hourly_rate: float
     skills: dict[str, float]   # e.g. {"venue": 1.2, "catering": 0.8}, a speed multiplier
+    trainings: int = 0         # trainings completed so far
 
 @dataclass
 class Task:
@@ -37,3 +38,5 @@ class GameState:
     week: int = 1
     seed: int = 0
     queues: dict[str, list[str]] = field(default_factory=dict)  # staff name -> task keys, in work order
+    overtime: set[str] = field(default_factory=set)   # staff on overtime this week; cleared each week
+    training: set[str] = field(default_factory=set)   # staff in training this week; cleared each week
