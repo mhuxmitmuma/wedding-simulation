@@ -29,7 +29,10 @@ class Task:
     keep_searching: bool = False # venue and catering: stay open after effort is met
     extra_search: float = 0      # progress-hours searched past the effort
     options: list[Option] = field(default_factory=list)   # the two offers, cheaper first
-    lead: int = 0                # due this many weeks before the wedding week
+    lead: int = 0                # due this many weeks before the wedding week (as first planned)
+    has_options: bool = False    # venue and catering searches: end in a two-option choice
+    required: bool = False       # if unfinished at the wedding, the wedding fails
+    closed: bool = False         # never finished: closed when its wedding was held or failed
 
 @dataclass
 class Wedding:
@@ -39,6 +42,13 @@ class Wedding:
     tasks: list[Task]
     guests: int = 100
     spent: float = 0
+    planned_week: int | None = None   # the original date; due dates stay tied to it
+    status: str = "planned"           # planned, held or failed
+    postponements: int = 0
+
+    def __post_init__(self):
+        if self.planned_week is None:
+            self.planned_week = self.wedding_week
 
 
 @dataclass
@@ -51,3 +61,4 @@ class GameState:
     overtime: set[str] = field(default_factory=set)   # staff on overtime this week; cleared each week
     training: set[str] = field(default_factory=set)   # staff in training this week; cleared each week
     pending_choices: list[str] = field(default_factory=list)  # task keys waiting for the player to pick an option
+    pending_weddings: list[str] = field(default_factory=list) # wedding ids waiting on postpone or go ahead
