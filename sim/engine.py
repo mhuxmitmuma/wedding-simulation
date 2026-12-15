@@ -78,6 +78,11 @@ def cancel_training(state, staff_name):
         raise ValueError(f"{staff_name} isn't in training this week.")
     state.training.discard(staff_name)
 
+def profit(wedding):
+    """Fee minus everything spent on the wedding so far: (dollars, share of the fee)."""
+    amount = wedding.fee - wedding.spent
+    return amount, amount / wedding.fee
+
 def round_half_up(x):
     return int(x + 0.5)
 

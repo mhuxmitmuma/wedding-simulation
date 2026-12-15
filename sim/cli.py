@@ -4,7 +4,7 @@ Run from the repo root with:  python -m sim.cli
 """
 from sim.engine import (advance_week, is_ready, find_task, queue_task, unqueue_task, QUALITY_SKILLS,
                         set_overtime, start_training, cancel_training, set_keep_searching,
-                        choose_option, format_options, SEARCH_CAP_HOURS)
+                        choose_option, format_options, SEARCH_CAP_HOURS, profit)
 from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, MAX_TRAININGS,
                            OVERTIME_MAX_HOURS, OVERTIME_PAY_MULT, TRAINING_SPEED_GAIN, TRAINING_RATE_RAISE)
 
@@ -15,8 +15,10 @@ def print_status(state):
     else:
         print(f"\n=== Week {state.week} of {SEASON_WEEKS} ===")
     for wedding in state.weddings:
+        amount, share = profit(wedding)
         print(f"Wedding {wedding.id}: week {wedding.wedding_week}, {wedding.guests} guests, "
-              f"fee ${wedding.fee:,.0f}, spent ${wedding.spent:,.0f}")
+              f"fee ${wedding.fee:,.0f}, spent ${wedding.spent:,.0f}, "
+              f"profit ${amount:,.0f} ({share:.0%})")
         for task in wedding.tasks:
             due = wedding.wedding_week - task.lead
             if task.done_week is not None:
@@ -44,6 +46,10 @@ def print_status(state):
         flags = " TRAINING" if name in state.training else " OT" if name in state.overtime else ""
         print(f"  {name} (speed {speed:g}, ${staff.hourly_rate:g}/h, "
               f"trained {staff.trainings}/{MAX_TRAININGS}){flags}: {queue}")
+    if state.week > SEASON_WEEKS:
+        total = sum(profit(w)[0] for w in state.weddings)
+        fees = sum(w.fee for w in state.weddings)
+        print(f"Season profit: ${total:,.0f} ({total / fees:.0%} of fees)")
 
 
 HELP = f"""Commands:
