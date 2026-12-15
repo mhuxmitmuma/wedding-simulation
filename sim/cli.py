@@ -5,7 +5,8 @@ Run from the repo root with:  python -m sim.cli
 from sim.engine import (advance_week, is_ready, find_task, queue_task, unqueue_task,
                         set_overtime, start_training, cancel_training, set_keep_searching,
                         choose_option, format_options, SEARCH_CAP_HOURS, profit, due_week,
-                        decide_wedding, find_wedding, unfinished, postpone_cost, can_postpone)
+                        decide_wedding, find_wedding, unfinished, postpone_cost, can_postpone,
+                        answer_fix, happiness, happiness_max)
 from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, MAX_TRAININGS,
                            OVERTIME_MAX_HOURS, OVERTIME_PAY_MULT, TRAINING_SPEED_GAIN,
                            TRAINING_RATE_RAISE, MAX_POSTPONEMENTS, POSTPONE_HAPPINESS)
@@ -22,6 +23,9 @@ def print_status(state):
         if wedding.postponements:
             when += f" (planned {wedding.planned_week}, postponed {wedding.postponements}x)"
         state_word = {"planned": "", "held": " HELD", "failed": " FAILED"}[wedding.status]
+        if wedding.status != "planned":
+            score = happiness(wedding)
+            state_word += f", happiness {score['total']:g} ({score['label']})"
         print(f"Wedding {wedding.id}{state_word}: {when}, {wedding.guests} guests, "
               f"fee ${wedding.fee:,.0f}, spent ${wedding.spent:,.0f}, "
               f"profit ${amount:,.0f} ({share:.0%})")
@@ -60,6 +64,8 @@ def print_status(state):
         total = sum(profit(w)[0] for w in state.weddings)
         fees = sum(w.fee for w in state.weddings)
         print(f"Season profit: ${total:,.0f} ({total / fees:.0%} of fees)")
+        scores = [happiness(w)["total"] for w in state.weddings]
+        print(f"Average happiness: {sum(scores) / len(scores):.1f}")
 
 
 HELP = f"""Commands:
@@ -85,8 +91,11 @@ def handle(state, line):
     if cmd == "next":
         for event in advance_week(state) or ["Nothing finished this week."]:
             print(" *", event)
-        ask_choices(state)
-        ask_weddings(state)
+        while state.pending_choices or state.pending_weddings or state.pending_fixes:
+            ask_choices(state)
+            ask_weddings(state)
+            ask_fixes(state)
+        show_new_cards(state)
         return True
     if cmd in ("queue", "unqueue") and len(parts) == 3:
         name, key = parts[1], parts[2].upper()
@@ -153,9 +162,56 @@ def ask_weddings(state, ask=input):
         while True:
             answer = ask("Postpone or go ahead? [p/g]: ").strip().lower()
             if answer in ("p", "g"):
-                print(decide_wedding(state, wedding.id, postpone=answer == "p"))
+                for line in decide_wedding(state, wedding.id, postpone=answer == "p"):
+                    print(" *", line)
                 break
             print("Type p or g.")
+
+
+def ask_fixes(state, ask=input):
+    """Pay to fix, or leave it, for every wedding day paused on a problem."""
+    while state.pending_fixes:
+        wedding = find_wedding(state, state.pending_fixes[0])
+        problem = wedding.day.pending
+        while True:
+            answer = ask(f"Pay ${problem.fix_cost:,.0f} to fix it? "
+                         f"({problem.fix_chance:.0%} chance it works) [y/n]: ").strip().lower()
+            if answer in ("y", "n"):
+                break
+            print("Type y or n.")
+        for line in answer_fix(state, wedding.id, pay=answer == "y"):
+            print(" *", line)
+
+
+_cards_shown = set()
+
+
+def show_new_cards(state):
+    """A happiness card for each wedding whose day just ended (or that just failed)."""
+    for wedding in state.weddings:
+        over = wedding.status == "failed" or (wedding.day and wedding.day.done)
+        if not over or wedding.id in _cards_shown:
+            continue
+        _cards_shown.add(wedding.id)
+        print_card(wedding)
+
+
+def print_card(wedding):
+    score = happiness(wedding)
+    amount, share = profit(wedding)
+    print(f"\n--- Wedding {wedding.id} results ---")
+    print(f"  Profit     ${amount:,.0f} ({share:.0%} of the fee)")
+    print(f"  Happiness  {score['total']:g} ({score['label']})")
+    if wedding.status == "failed":
+        print("    The wedding failed, so happiness is 0.")
+        return
+    most = happiness_max(wedding)
+    print(f"    On time        {score['on_time']:g} / {most['on_time']:g}")
+    print(f"    Quality        {score['quality']:g} / {most['quality']:g}")
+    print(f"    Look and feel  {score['look']:g} / {most['look']:g} (placeholder until decor and music tiers)")
+    print(f"    The day        {score['day']:g} / {most['day']:g}")
+    if score["postponed"]:
+        print(f"    Postponed      {score['postponed']:g}")
 
 
 def main():

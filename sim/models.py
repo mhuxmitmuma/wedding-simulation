@@ -15,6 +15,29 @@ class Option:
 
 
 @dataclass
+class Problem:
+    """Something that went wrong on the wedding day, waiting on or past its fix prompt."""
+    task_id: str
+    segment: int                 # index into SEGMENTS
+    hour: int
+    fix_cost: float
+    fix_chance: float
+    unfinished: bool             # the task was never finished
+    paid: bool | None = None     # None until the player answers the fix prompt
+    fixed: bool = False
+
+
+@dataclass
+class Day:
+    """A wedding day in progress. Problems are rolled when the day starts and played in order."""
+    problems: list[Problem]
+    segment: int = 0             # next segment to play
+    announced: bool = False      # this segment's hour is already in the log
+    pending: Problem | None = None
+    done: bool = False
+
+
+@dataclass
 class Task:
     id: str
     wedding_id: str
@@ -45,6 +68,7 @@ class Wedding:
     planned_week: int | None = None   # the original date; due dates stay tied to it
     status: str = "planned"           # planned, held or failed
     postponements: int = 0
+    day: Day | None = None            # set once the wedding goes ahead
 
     def __post_init__(self):
         if self.planned_week is None:
@@ -62,3 +86,4 @@ class GameState:
     training: set[str] = field(default_factory=set)   # staff in training this week; cleared each week
     pending_choices: list[str] = field(default_factory=list)  # task keys waiting for the player to pick an option
     pending_weddings: list[str] = field(default_factory=list) # wedding ids waiting on postpone or go ahead
+    pending_fixes: list[str] = field(default_factory=list)    # wedding ids whose day waits on a fix prompt
