@@ -3,8 +3,9 @@
 Run from the repo root with:  python -m sim.cli
 """
 from sim.engine import (advance_week, is_ready, find_task, queue_task, unqueue_task, QUALITY_SKILLS,
-                        set_overtime, start_training, cancel_training)
-from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, TIER_BASE, MAX_TRAININGS,
+                        set_overtime, start_training, cancel_training, set_keep_searching,
+                        choose_option, format_options, SEARCH_CAP_HOURS)
+from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, MAX_TRAININGS,
                            OVERTIME_MAX_HOURS, OVERTIME_PAY_MULT, TRAINING_SPEED_GAIN, TRAINING_RATE_RAISE)
 
 
@@ -14,7 +15,7 @@ def print_status(state):
     else:
         print(f"\n=== Week {state.week} of {SEASON_WEEKS} ===")
     for wedding in state.weddings:
-        print(f"Wedding {wedding.id}: week {wedding.wedding_week}, "
+        print(f"Wedding {wedding.id}: week {wedding.wedding_week}, {wedding.guests} guests, "
               f"fee ${wedding.fee:,.0f}, spent ${wedding.spent:,.0f}")
         for task in wedding.tasks:
             due = wedding.wedding_week - task.lead
@@ -29,8 +30,10 @@ def print_status(state):
             else:
                 status = f"waiting on {', '.join(task.depends_on)}"
             extra = ""
-            if task.skill in QUALITY_SKILLS:
-                extra = f"  {task.tier}" + (f", {task.stars} stars" if task.stars else "")
+            if task.stars:
+                extra = f"  {task.stars} stars, ${task.price:,.0f}"
+            elif task.keep_searching or task.extra_search:
+                extra = f"  searching +{task.extra_search:g}h" + ("" if task.keep_searching else " (stopping)")
             who = ", ".join(task.assigned) or "-"
             print(f"  {wedding.id}:{task.id:<3} {TASK_NAMES[task.id]:<25} due wk {due:<3}"
                   f"{status:<24} {who:<4}{extra}")
@@ -45,7 +48,8 @@ def print_status(state):
 HELP = f"""Commands:
   queue <staff> <task>    add a task to the end of someone's queue, e.g. queue Sam A:T1
   unqueue <staff> <task>  take it out of their queue
-  tier <task> <tier>      set venue or catering spend: Budget, Standard or Premium
+  search <task> on|off    venue or catering: keep searching past the effort for better options
+                          (up to {SEARCH_CAP_HOURS:g} extra hours); switched off, it ends the next week
   overtime <staff> on|off up to {OVERTIME_MAX_HOURS} hours this week, extra hours at {OVERTIME_PAY_MULT:g}x pay (resets weekly)
   train <staff>           send someone to training this week: no work, +{TRAINING_SPEED_GAIN:g} speed, +${TRAINING_RATE_RAISE:g}/h
   untrain <staff>         cancel this week's training
@@ -64,6 +68,7 @@ def handle(state, line):
     if cmd == "next":
         for event in advance_week(state) or ["Nothing finished this week."]:
             print(" *", event)
+        ask_choices(state)
         return True
     if cmd in ("queue", "unqueue") and len(parts) == 3:
         name, key = parts[1], parts[2].upper()
@@ -92,22 +97,29 @@ def handle(state, line):
         except ValueError as err:
             print(err)
         return True
-    if cmd == "tier" and len(parts) == 3:
-        key, tier = parts[1].upper(), parts[2].capitalize()
-        wedding, task = find_task(state, key)
-        if task is None:
-            print(f"No task called {key}.")
-        elif task.skill not in QUALITY_SKILLS:
-            print("Only venue and catering have a spend tier.")
-        elif tier not in TIER_BASE:
-            print(f"Tier must be one of {', '.join(TIER_BASE)}.")
-        elif task.done_week is not None:
-            print(f"{key} is already done, so its tier is fixed.")
-        else:
-            task.tier = tier
+    if cmd == "search" and len(parts) == 3 and parts[2].lower() in ("on", "off"):
+        try:
+            set_keep_searching(state, parts[1].upper(), parts[2].lower() == "on")
+        except ValueError as err:
+            print(err)
         return True
     print(HELP)
     return True
+
+
+def ask_choices(state, ask=input):
+    """Make the player pick an option for every search that just ended."""
+    for key in list(state.pending_choices):
+        wedding, task = find_task(state, key)
+        print(f"\n{key} {TASK_NAMES[task.id]} for wedding {wedding.id}: {format_options(task)}")
+        while True:
+            answer = ask("Pick 1 or 2: ").strip()
+            if answer not in ("1", "2"):
+                print("Type 1 or 2.")
+                continue
+            option = choose_option(state, key, int(answer) - 1)
+            print(f"Booked {option.stars} stars for ${option.price:,.0f}.")
+            break
 
 
 def main():

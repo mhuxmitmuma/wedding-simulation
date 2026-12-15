@@ -78,7 +78,7 @@ def test_training_raises_speed_and_rate_afterwards():
     events = advance_week(state, random.Random(0))
 
     ana = state.staff["Ana"]
-    assert ana.skills["venue"] == pytest.approx(1.0 + TRAINING_SPEED_GAIN)
+    assert ana.skills["planning"] == pytest.approx(1.0 + TRAINING_SPEED_GAIN)
     assert ana.hourly_rate == 25 + TRAINING_RATE_RAISE
     assert ana.trainings == 1
     assert state.training == set()

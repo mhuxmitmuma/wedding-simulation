@@ -4,29 +4,36 @@ import random
 import pytest
 
 from sim.models import Staff, Task, Wedding, GameState
-from sim.engine import advance_week, queue_task, roll_stars
+from sim.engine import (advance_week, queue_task, roll_options, choose_option, set_keep_searching,
+                        rush_markup)
+from sim.scenarios import PRICE_PER_GUEST, RUSH_PER_WEEK_LATE, RUSH_MAX
 from sim.scenarios import build_state, TASKS
 
 
 def make_state():
     """Smallest possible game: one planner, one wedding, task B depends on task A."""
-    a = Task(id="A", wedding_id="w1", skill="venue", effort_range=(40, 40),
+    a = Task(id="A", wedding_id="w1", skill="planning", effort_range=(40, 40),
              depends_on=[], effort_left=40)
-    b = Task(id="B", wedding_id="w1", skill="venue", effort_range=(40, 40),
+    b = Task(id="B", wedding_id="w1", skill="planning", effort_range=(40, 40),
              depends_on=["A"], effort_left=40)
     wedding = Wedding(id="w1", fee=10_000, wedding_week=10, tasks=[a, b])
-    staff = {"Ana": Staff(name="Ana", hourly_rate=25, skills={"venue": 1.0}),
-             "Ben": Staff(name="Ben", hourly_rate=20, skills={"venue": 1.0})}
+    staff = {"Ana": Staff(name="Ana", hourly_rate=25, skills={"planning": 1.0}),
+             "Ben": Staff(name="Ben", hourly_rate=20, skills={"planning": 1.0})}
     return GameState(weddings=[wedding], staff=staff, week=1), a, b
 
 
 class FixedRng:
-    """Stands in for random.Random so the star roll adds a known amount."""
-    def __init__(self, value):
+    """Stands in for random.Random. uniform() lands at a set point in its range:
+    -1 is the bottom, 0 the middle, 1 the top. randint() returns a set gap."""
+    def __init__(self, value, gap=1):
         self.value = value
+        self.gap = gap
 
     def uniform(self, lo, hi):
-        return self.value
+        return (lo + hi) / 2 + self.value * (hi - lo) / 2
+
+    def randint(self, lo, hi):
+        return self.gap
 
 
 # --- weekly progress ---
@@ -127,50 +134,170 @@ def test_queued_task_is_locked_to_one_person():
         queue_task(state, "Ben", "w1:A")
 
 
-# --- stars ---
+# --- venue and catering options ---
 
-def star_task(tier, done_week):
-    task = Task(id="T2", wedding_id="w1", skill="venue", effort_range=(1, 1),
-                depends_on=[], tier=tier, lead=4, done_week=done_week)
-    wedding = Wedding(id="w1", fee=10_000, wedding_week=10, tasks=[task])
-    return task, wedding                 # due week is 10 - 4 = 6
-
-
-def test_standard_on_time_with_no_luck_is_three_stars():
-    task, wedding = star_task("Standard", 6)
-    assert roll_stars(task, wedding, FixedRng(0)) == 3
+def search_state(effort=20):
+    """One venue search (due week 6) for 80 guests, worked by Ana at speed 1.0."""
+    task = Task(id="T2", wedding_id="w1", skill="venue", effort_range=(effort, effort),
+                depends_on=[], effort_left=effort, lead=4)
+    wedding = Wedding(id="w1", fee=10_000, wedding_week=10, tasks=[task], guests=80)
+    staff = {"Ana": Staff(name="Ana", hourly_rate=25, skills={"venue": 1.0})}
+    return GameState(weddings=[wedding], staff=staff, week=1), task, wedding
 
 
-def test_early_bonus_is_capped_at_two_weeks():
-    task, wedding = star_task("Standard", 1)     # 5 weeks early, counts as 2
-    assert roll_stars(task, wedding, FixedRng(0)) == 4
-
-
-def test_half_stars_round_up():
-    task, wedding = star_task("Standard", 5)     # 1 week early: 3.5
-    assert roll_stars(task, wedding, FixedRng(0)) == 4
-
-
-def test_stars_stay_between_one_and_five():
-    late, w1 = star_task("Budget", 12)           # 6 weeks late
-    early, w2 = star_task("Premium", 2)          # 4 weeks early
-    assert roll_stars(late, w1, FixedRng(-1)) == 1
-    assert roll_stars(early, w2, FixedRng(1)) == 5
-
-
-def test_finishing_venue_rolls_stars_but_other_tasks_do_not():
-    state, a, b = make_state()
-    a.skill = "venue"
-    b.skill = "planning"
-    b.depends_on = []
-    state.staff["Ben"].skills["planning"] = 1.0
-    queue_task(state, "Ana", "w1:A")
-    queue_task(state, "Ben", "w1:B")
+def test_finished_search_offers_two_options_and_waits():
+    state, task, wedding = search_state()
+    queue_task(state, "Ana", "w1:T2")
 
     advance_week(state)
 
-    assert 1 <= a.stars <= 5
-    assert b.stars is None
+    assert task.done_week == 1
+    assert state.pending_choices == ["w1:T2"]
+    cheap, nice = task.options
+    assert cheap.stars < nice.stars and cheap.price < nice.price
+    with pytest.raises(ValueError):
+        advance_week(state)              # can't play on until the player picks
+
+
+def test_picking_charges_price_and_fixes_stars():
+    state, task, wedding = search_state()
+    queue_task(state, "Ana", "w1:T2")
+    advance_week(state)
+    spent_on_wages = wedding.spent
+
+    option = choose_option(state, "w1:T2", 1)
+
+    assert task.stars == option.stars and task.price == option.price
+    assert wedding.spent == spent_on_wages + option.price
+    assert state.pending_choices == []
+    with pytest.raises(ValueError):
+        choose_option(state, "w1:T2", 0)  # already picked
+
+
+def test_other_tasks_have_no_choice():
+    state, a, b = make_state()
+    queue_task(state, "Ana", "w1:A")
+
+    advance_week(state)
+
+    assert a.done_week == 1 and a.options == [] and state.pending_choices == []
+
+
+def test_keep_searching_banks_extra_hours_and_stays_open():
+    state, task, wedding = search_state(effort=20)
+    set_keep_searching(state, "w1:T2", True)
+    queue_task(state, "Ana", "w1:T2")
+
+    advance_week(state)
+
+    assert task.effort_left == 0
+    assert task.extra_search == 20       # 40 hours: 20 meet the effort, 20 are extra search
+    assert task.done_week is None
+    assert state.weddings[0].spent == 1_000   # every hour searched is paid
+
+
+def test_switching_search_off_ends_it_the_next_week():
+    state, task, wedding = search_state(effort=20)
+    set_keep_searching(state, "w1:T2", True)
+    queue_task(state, "Ana", "w1:T2")
+    advance_week(state)
+
+    set_keep_searching(state, "w1:T2", False)
+    advance_week(state)
+
+    assert task.done_week == 2
+    assert task.extra_search == 20
+    assert state.pending_choices == ["w1:T2"]
+    assert wedding.spent == 1_000        # ending the search costs no extra hours
+
+
+def test_search_stops_by_itself_at_forty_extra_hours():
+    state, task, wedding = search_state(effort=20)
+    set_keep_searching(state, "w1:T2", True)
+    queue_task(state, "Ana", "w1:T2")
+    advance_week(state)                  # 20 extra
+    advance_week(state)                  # 20 more, hits the cap
+
+    assert task.extra_search == 40
+    assert task.done_week == 2
+    assert wedding.spent == 1_500        # week 2 only needed 20 hours
+
+
+def test_leftover_hours_after_capped_search_flow_on():
+    state, task, wedding = search_state(effort=20)
+    task.extra_search = 30
+    task.effort_left = 0
+    task.keep_searching = True
+    other = Task(id="T9", wedding_id="w1", skill="venue", effort_range=(50, 50),
+                 depends_on=[], effort_left=50)
+    wedding.tasks.append(other)
+    queue_task(state, "Ana", "w1:T2")
+    queue_task(state, "Ana", "w1:T9")
+
+    advance_week(state)
+
+    assert task.done_week == 1           # 10 hours reach the cap
+    assert other.effort_left == 20       # the other 30 hours move on
+
+
+def test_only_venue_and_catering_can_keep_searching():
+    state, a, b = make_state()
+    with pytest.raises(ValueError):
+        set_keep_searching(state, "w1:A", True)
+
+
+def test_extra_search_lifts_the_nicer_option():
+    state, task, wedding = search_state()
+    task.done_week = 6                   # on time
+    assert roll_options(task, wedding, FixedRng(0))[1].stars == 4       # 3.5 rounds up
+    task.extra_search = 40               # +1 star
+    assert roll_options(task, wedding, FixedRng(0))[1].stars == 5
+
+
+def test_option_stars_stay_in_range():
+    state, task, wedding = search_state()
+    task.done_week = 6
+    cheap, nice = roll_options(task, wedding, FixedRng(-1, gap=2))      # worst luck
+    assert (cheap.stars, nice.stars) == (1, 3)
+    task.extra_search = 40
+    cheap, nice = roll_options(task, wedding, FixedRng(1, gap=1))       # best luck
+    assert (cheap.stars, nice.stars) == (4, 5)
+
+
+def test_price_is_per_guest_by_stars():
+    state, task, wedding = search_state()
+    task.done_week = 6
+    cheap, nice = roll_options(task, wedding, FixedRng(0, gap=2))       # no price swing
+    assert nice.price == PRICE_PER_GUEST["venue"][4] * 80               # $7,200
+    assert cheap.price == PRICE_PER_GUEST["venue"][2] * 80              # $3,600
+
+
+def test_late_search_costs_more_but_keeps_stars():
+    state, task, wedding = search_state()
+    task.done_week = 6
+    on_time = roll_options(task, wedding, FixedRng(0))
+    task.done_week = 7                   # 1 week late
+    late = roll_options(task, wedding, FixedRng(0))
+
+    assert [o.stars for o in late] == [o.stars for o in on_time]
+    assert late[1].price == round(on_time[1].price * (1 + RUSH_PER_WEEK_LATE))
+
+
+def test_rush_markup_is_capped():
+    state, task, wedding = search_state()
+    task.done_week = 20                  # 14 weeks late
+    assert rush_markup(task, wedding) == pytest.approx(1 + RUSH_MAX)
+
+
+def test_same_seed_gives_same_options():
+    def options(seed):
+        state = build_state(seed)
+        wedding = state.weddings[0]
+        task = wedding.tasks[1]          # T2, the venue search
+        task.done_week = 2
+        from sim.scenarios import rng_for
+        return roll_options(task, wedding, rng_for(seed, wedding.id, "options:T2"))
+    assert options(3) == options(3)
 
 
 # --- scenario ---
