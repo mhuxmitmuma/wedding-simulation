@@ -139,7 +139,7 @@ def test_queued_task_is_locked_to_one_person():
 def search_state(effort=20):
     """One venue search (due week 6) for 80 guests, worked by Ana at speed 1.0."""
     task = Task(id="T2", wedding_id="w1", skill="venue", effort_range=(effort, effort),
-                depends_on=[], effort_left=effort, lead=4)
+                depends_on=[], effort_left=effort, lead=4, has_options=True)
     wedding = Wedding(id="w1", fee=10_000, wedding_week=10, tasks=[task], guests=80)
     staff = {"Ana": Staff(name="Ana", hourly_rate=25, skills={"venue": 1.0})}
     return GameState(weddings=[wedding], staff=staff, week=1), task, wedding
@@ -172,6 +172,22 @@ def test_picking_charges_price_and_fixes_stars():
     assert state.pending_choices == []
     with pytest.raises(ValueError):
         choose_option(state, "w1:T2", 0)  # already picked
+
+
+def test_catering_skill_alone_does_not_open_a_choice():
+    state, task, wedding = search_state()
+    task.skill, task.has_options = "catering", False    # like the final headcount
+    queue_task(state, "Ana", "w1:T2")
+    state.staff["Ana"].skills["catering"] = 1.0
+
+    advance_week(state)
+
+    assert task.done_week == 1 and state.pending_choices == []
+
+
+def test_only_the_venue_and_catering_searches_have_options():
+    state = build_state(1)
+    assert [t.id for t in state.weddings[0].tasks if t.has_options] == ["T3", "T5"]
 
 
 def test_other_tasks_have_no_choice():
@@ -305,10 +321,10 @@ def test_same_seed_gives_same_options():
     def options(seed):
         state = build_state(seed)
         wedding = state.weddings[0]
-        task = wedding.tasks[1]          # T2, the venue search
+        task = next(t for t in wedding.tasks if t.id == "T3")   # the venue search
         task.done_week = 2
         from sim.scenarios import rng_for
-        return roll_options(task, wedding, rng_for(seed, wedding.id, "options:T2"))
+        return roll_options(task, wedding, rng_for(seed, wedding.id, "options:T3"))
     assert options(3) == options(3)
 
 

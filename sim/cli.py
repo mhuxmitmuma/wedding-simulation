@@ -2,11 +2,13 @@
 
 Run from the repo root with:  python -m sim.cli
 """
-from sim.engine import (advance_week, is_ready, find_task, queue_task, unqueue_task, QUALITY_SKILLS,
+from sim.engine import (advance_week, is_ready, find_task, queue_task, unqueue_task,
                         set_overtime, start_training, cancel_training, set_keep_searching,
-                        choose_option, format_options, SEARCH_CAP_HOURS, profit)
+                        choose_option, format_options, SEARCH_CAP_HOURS, profit, due_week,
+                        decide_wedding, find_wedding, unfinished, postpone_cost, can_postpone)
 from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, MAX_TRAININGS,
-                           OVERTIME_MAX_HOURS, OVERTIME_PAY_MULT, TRAINING_SPEED_GAIN, TRAINING_RATE_RAISE)
+                           OVERTIME_MAX_HOURS, OVERTIME_PAY_MULT, TRAINING_SPEED_GAIN,
+                           TRAINING_RATE_RAISE, MAX_POSTPONEMENTS, POSTPONE_HAPPINESS)
 
 
 def print_status(state):
@@ -16,12 +18,18 @@ def print_status(state):
         print(f"\n=== Week {state.week} of {SEASON_WEEKS} ===")
     for wedding in state.weddings:
         amount, share = profit(wedding)
-        print(f"Wedding {wedding.id}: week {wedding.wedding_week}, {wedding.guests} guests, "
+        when = f"week {wedding.wedding_week}"
+        if wedding.postponements:
+            when += f" (planned {wedding.planned_week}, postponed {wedding.postponements}x)"
+        state_word = {"planned": "", "held": " HELD", "failed": " FAILED"}[wedding.status]
+        print(f"Wedding {wedding.id}{state_word}: {when}, {wedding.guests} guests, "
               f"fee ${wedding.fee:,.0f}, spent ${wedding.spent:,.0f}, "
               f"profit ${amount:,.0f} ({share:.0%})")
         for task in wedding.tasks:
-            due = wedding.wedding_week - task.lead
-            if task.done_week is not None:
+            due = due_week(task, wedding)
+            if task.closed:
+                status = "never finished"
+            elif task.done_week is not None:
                 status = f"done week {task.done_week}"
                 if task.done_week > due:
                     status += " (late)"
@@ -34,11 +42,12 @@ def print_status(state):
             extra = ""
             if task.stars:
                 extra = f"  {task.stars} stars, ${task.price:,.0f}"
-            elif task.skill in QUALITY_SKILLS and task.done_week is None and (
+            elif task.has_options and task.done_week is None and (
                     task.keep_searching or task.extra_search):
                 extra = f"  searching +{task.extra_search:g}h" + ("" if task.keep_searching else " (stopping)")
             who = ", ".join(task.assigned) or "-"
-            print(f"  {wedding.id}:{task.id:<3} {TASK_NAMES[task.id]:<25} due wk {due:<3}"
+            name = TASK_NAMES[task.id] + (" *" if task.required else "")
+            print(f"  {wedding.id}:{task.id:<4}{name:<27} due wk {due:<3}"
                   f"{status:<24} {who:<4}{extra}")
     for name, staff in state.staff.items():
         speed = max(staff.skills.values())
@@ -46,6 +55,7 @@ def print_status(state):
         flags = " TRAINING" if name in state.training else " OT" if name in state.overtime else ""
         print(f"  {name} (speed {speed:g}, ${staff.hourly_rate:g}/h, "
               f"trained {staff.trainings}/{MAX_TRAININGS}){flags}: {queue}")
+    print("  * required: the wedding fails if it isn't finished by the wedding")
     if state.week > SEASON_WEEKS:
         total = sum(profit(w)[0] for w in state.weddings)
         fees = sum(w.fee for w in state.weddings)
@@ -76,6 +86,7 @@ def handle(state, line):
         for event in advance_week(state) or ["Nothing finished this week."]:
             print(" *", event)
         ask_choices(state)
+        ask_weddings(state)
         return True
     if cmd in ("queue", "unqueue") and len(parts) == 3:
         name, key = parts[1], parts[2].upper()
@@ -127,6 +138,24 @@ def ask_choices(state, ask=input):
             option = choose_option(state, key, int(answer) - 1)
             print(f"Booked {option.stars} stars for ${option.price:,.0f}.")
             break
+
+
+def ask_weddings(state, ask=input):
+    """Postpone or go ahead, for every wedding with only optional tasks unfinished."""
+    for wedding_id in list(state.pending_weddings):
+        wedding = find_wedding(state, wedding_id)
+        missing = ", ".join(f"{t.id} {TASK_NAMES[t.id]}" for t in unfinished(wedding, required=False))
+        left = MAX_POSTPONEMENTS - wedding.postponements
+        print(f"\nWedding {wedding.id} is this week, but these aren't finished: {missing}.")
+        print(f"  p) postpone one week: ${postpone_cost(wedding):,.0f}, {POSTPONE_HAPPINESS} happiness "
+              f"({left} of {MAX_POSTPONEMENTS} postponements left)")
+        print("  g) go ahead: each unfinished task causes a problem on the day")
+        while True:
+            answer = ask("Postpone or go ahead? [p/g]: ").strip().lower()
+            if answer in ("p", "g"):
+                print(decide_wedding(state, wedding.id, postpone=answer == "p"))
+                break
+            print("Type p or g.")
 
 
 def main():
