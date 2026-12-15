@@ -8,6 +8,13 @@ TIER_BASE = {"Budget": 2, "Standard": 3, "Premium": 4}   # (tune)
 MAX_WEEKS_EARLY = 2          # (tune) cap on the star bonus for finishing early
 STAR_STEP = 0.5              # (tune) stars gained per week early, lost per week late
 
+BASE_HOURS = 40             # (tune) normal hours per person per week
+OVERTIME_MAX_HOURS = 50     # (tune) hours per week with overtime switched on
+OVERTIME_PAY_MULT = 1.5     # (tune) hours over BASE_HOURS cost this times the rate
+TRAINING_SPEED_GAIN = 0.1   # (tune) speed added to every skill per training
+TRAINING_RATE_RAISE = 5     # (tune) $/h added to the rate per training
+MAX_TRAININGS = 2           # (tune) trainings allowed per person
+
 SKILLS = ["planning", "venue", "catering", "design", "entertainment"]
 
 # name, speed, rate ($/h). Speed is the same for every skill, as on the sheet.

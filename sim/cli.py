@@ -2,8 +2,10 @@
 
 Run from the repo root with:  python -m sim.cli
 """
-from sim.engine import advance_week, is_ready, find_task, queue_task, unqueue_task, QUALITY_SKILLS
-from sim.scenarios import build_state, SEASON_WEEKS, TASK_NAMES, TIER_BASE
+from sim.engine import (advance_week, is_ready, find_task, queue_task, unqueue_task, QUALITY_SKILLS,
+                        set_overtime, start_training, cancel_training)
+from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, TIER_BASE, MAX_TRAININGS,
+                           OVERTIME_MAX_HOURS, OVERTIME_PAY_MULT, TRAINING_SPEED_GAIN, TRAINING_RATE_RAISE)
 
 
 def print_status(state):
@@ -35,13 +37,18 @@ def print_status(state):
     for name, staff in state.staff.items():
         speed = max(staff.skills.values())
         queue = " > ".join(state.queues.get(name, [])) or "(empty)"
-        print(f"  {name} (speed {speed:g}, ${staff.hourly_rate:g}/h): {queue}")
+        flags = " TRAINING" if name in state.training else " OT" if name in state.overtime else ""
+        print(f"  {name} (speed {speed:g}, ${staff.hourly_rate:g}/h, "
+              f"trained {staff.trainings}/{MAX_TRAININGS}){flags}: {queue}")
 
 
-HELP = """Commands:
+HELP = f"""Commands:
   queue <staff> <task>    add a task to the end of someone's queue, e.g. queue Sam A:T1
   unqueue <staff> <task>  take it out of their queue
   tier <task> <tier>      set venue or catering spend: Budget, Standard or Premium
+  overtime <staff> on|off up to {OVERTIME_MAX_HOURS} hours this week, extra hours at {OVERTIME_PAY_MULT:g}x pay (resets weekly)
+  train <staff>           send someone to training this week: no work, +{TRAINING_SPEED_GAIN:g} speed, +${TRAINING_RATE_RAISE:g}/h
+  untrain <staff>         cancel this week's training
   next                    play the week
   quit                    stop"""
 
@@ -65,6 +72,23 @@ def handle(state, line):
             return True
         try:
             (queue_task if cmd == "queue" else unqueue_task)(state, name, key)
+        except ValueError as err:
+            print(err)
+        return True
+    if cmd == "overtime" and len(parts) == 3 and parts[2].lower() in ("on", "off"):
+        try:
+            set_overtime(state, parts[1], parts[2].lower() == "on")
+        except ValueError as err:
+            print(err)
+        return True
+    if cmd in ("train", "untrain") and len(parts) == 2:
+        try:
+            if cmd == "train":
+                note = start_training(state, parts[1])
+                if note:
+                    print(note)
+            else:
+                cancel_training(state, parts[1])
         except ValueError as err:
             print(err)
         return True
