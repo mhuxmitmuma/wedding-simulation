@@ -4,7 +4,7 @@ import random
 import pytest
 
 from sim.models import Staff, Task, Wedding, GameState
-from sim.engine import (advance_week, queue_task, roll_options, choose_option, set_keep_searching,
+from sim.engine import (advance_week, profit, queue_task, roll_options, choose_option, set_keep_searching,
                         rush_markup)
 from sim.scenarios import PRICE_PER_GUEST, RUSH_PER_WEEK_LATE, RUSH_MAX
 from sim.scenarios import build_state, TASKS
@@ -240,6 +240,18 @@ def test_leftover_hours_after_capped_search_flow_on():
     assert other.effort_left == 20       # the other 30 hours move on
 
 
+def test_ordinary_tasks_bank_no_extra_search_hours():
+    state, a, b = make_state()
+    state.staff["Ana"].skills["planning"] = 1.7     # 7 / 1.7 * 1.7 leaves float residue
+    a.effort_left = 7
+    queue_task(state, "Ana", "w1:A")
+
+    advance_week(state)
+
+    assert a.done_week == 1
+    assert a.extra_search == 0
+
+
 def test_only_venue_and_catering_can_keep_searching():
     state, a, b = make_state()
     with pytest.raises(ValueError):
@@ -298,6 +310,14 @@ def test_same_seed_gives_same_options():
         from sim.scenarios import rng_for
         return roll_options(task, wedding, rng_for(seed, wedding.id, "options:T2"))
     assert options(3) == options(3)
+
+
+# --- money ---
+
+def test_profit_is_fee_minus_spent():
+    state, a, b = make_state()
+    state.weddings[0].spent = 2_500
+    assert profit(state.weddings[0]) == (7_500, 0.75)
 
 
 # --- scenario ---
