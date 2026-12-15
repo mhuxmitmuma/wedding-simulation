@@ -240,6 +240,18 @@ def test_leftover_hours_after_capped_search_flow_on():
     assert other.effort_left == 20       # the other 30 hours move on
 
 
+def test_ordinary_tasks_bank_no_extra_search_hours():
+    state, a, b = make_state()
+    state.staff["Ana"].skills["planning"] = 1.7     # 7 / 1.7 * 1.7 leaves float residue
+    a.effort_left = 7
+    queue_task(state, "Ana", "w1:A")
+
+    advance_week(state)
+
+    assert a.done_week == 1
+    assert a.extra_search == 0
+
+
 def test_only_venue_and_catering_can_keep_searching():
     state, a, b = make_state()
     with pytest.raises(ValueError):

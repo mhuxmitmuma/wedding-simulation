@@ -32,7 +32,8 @@ def print_status(state):
             extra = ""
             if task.stars:
                 extra = f"  {task.stars} stars, ${task.price:,.0f}"
-            elif task.keep_searching or task.extra_search:
+            elif task.skill in QUALITY_SKILLS and task.done_week is None and (
+                    task.keep_searching or task.extra_search):
                 extra = f"  searching +{task.extra_search:g}h" + ("" if task.keep_searching else " (stopping)")
             who = ", ".join(task.assigned) or "-"
             print(f"  {wedding.id}:{task.id:<3} {TASK_NAMES[task.id]:<25} due wk {due:<3}"

@@ -163,7 +163,9 @@ def advance_week(state, rng=None):
             progress = worked * speed
             into_effort = min(progress, task.effort_left)
             task.effort_left -= into_effort
-            task.extra_search += progress - into_effort
+            if task.keep_searching:      # only a search that's switched on banks extra hours
+                task.extra_search = min(SEARCH_CAP_HOURS,
+                                        round(task.extra_search + progress - into_effort, 6))
             regular = max(0, min(worked, BASE_HOURS - hours_used))
             wedding.spent += (regular + (worked - regular) * OVERTIME_PAY_MULT) * staff.hourly_rate
             hours_used += worked
