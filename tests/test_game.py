@@ -17,14 +17,15 @@ def queue_everything(state):
 
 
 def answer(state, result, pay=True):
-    """Answer every pending decision: nicer option, go ahead, pay (or not) to fix."""
+    """Answer every pending decision: nicer option, Standard tier, go ahead, pay (or not) to fix."""
     events = []
     while result["view"]["pending"]:
         p = result["view"]["pending"][0]
         cmd = {"choose_option": {"type": "choose_option", "task": p.get("task"), "option": 2},
                "decide_wedding": {"type": "decide_wedding", "wedding": p["wedding"],
                                   "choice": "go_ahead"},
-               "answer_fix": {"type": "answer_fix", "wedding": p["wedding"], "pay": pay}}[p["type"]]
+               "answer_fix": {"type": "answer_fix", "wedding": p["wedding"], "pay": pay},
+               "set_tier": {"type": "set_tier", "task": p.get("task"), "tier": "Standard"}}[p["type"]]
         result = apply(state, cmd)
         assert result["ok"], result["error"]
         events += result["events"]
@@ -207,3 +208,39 @@ def test_view_totals_and_happiness_after_a_season():
 ])
 def test_cli_parses_lines_into_commands(line, command):
     assert parse(line) == command
+
+
+# --- Risks and tiers through commands --------------------------------------------------
+
+def test_buy_risk_and_set_tier_commands():
+    state = new_game()
+    result = apply(state, {"type": "buy_risk", "wedding": "a", "risk": "Rain"})
+    assert result["ok"] and [e["type"] for e in result["events"]] == ["risk_bought"]
+    rain = next(r for r in result["view"]["weddings"][0]["risks"] if r["risk"] == "rain")
+    assert rain["bought"]
+    assert not apply(state, {"type": "buy_risk", "wedding": "B", "risk": "rain"})["ok"]
+    result = apply(state, {"type": "set_tier", "task": "A:T7", "tier": "premium"})
+    assert result["ok"]
+    decor = next(t for t in result["view"]["weddings"][0]["tasks"] if t["id"] == "T7")
+    assert decor["tier"] == "Premium" and [t["tier"] for t in decor["tiers"]] == [
+        "Budget", "Standard", "Premium"]
+
+
+def test_tier_prompt_shows_in_pending_and_set_tier_answers_it():
+    state, events = play_season()
+    assert any(e["type"] == "tier_needed" for e in events)
+    assert any(e["type"] == "tier_booked" for e in events)
+    assert all(t.tier == "Standard" for w in state.weddings for t in w.tasks
+               if t.has_tiers and t.done_week is not None)
+
+
+def test_risk_problems_and_covers_have_readable_text():
+    for seed in range(1, 40):
+        state, events = play_season(seed)
+        texts = [e["text"] for e in events if e["type"] == "problem"]
+        assert not any("None" in t for t in texts)
+    state = new_game(3)
+    for rid in ("rain", "dj", "officiant"):
+        apply(state, {"type": "buy_risk", "wedding": "A", "risk": rid})
+    queue_everything(state)
+    json.dumps(view(state))

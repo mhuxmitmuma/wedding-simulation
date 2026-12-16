@@ -12,7 +12,7 @@ from sim.scenarios import (build_state, PROBLEM_CHANCE_EARLY, PROBLEM_CHANCE_ON_
 
 def wedding_a(seed=1, finish=lambda task, due: due, skip=()):
     """Wedding A with every task finished in the week `finish` gives (on time by default),
-    except the ids in `skip`. Venue and catering are booked at 5 stars."""
+    except the ids in `skip`. Venue and catering are booked at 5 stars, decor and music Premium."""
     state = build_state(seed)
     wedding = state.weddings[0]
     for task in wedding.tasks:
@@ -22,6 +22,8 @@ def wedding_a(seed=1, finish=lambda task, due: due, skip=()):
         task.effort_left = 0
         if task.has_options:
             task.stars, task.price = 5, 10_000
+        if task.has_tiers:
+            task.tier = "Premium"
     return state, wedding
 
 
@@ -115,7 +117,7 @@ def test_perfect_wedding_scores_every_part():
     state, wedding = wedding_a(finish=lambda t, due: due - 5)   # early: 2% odds each
     wedding.day = None
     score = happiness(wedding)
-    assert (score["on_time"], score["quality"], score["look"], score["day"]) == (40, 30, 6, 20)
+    assert (score["on_time"], score["quality"], score["look"], score["day"]) == (40, 30, 10, 20)
 
 
 def test_late_tasks_earn_half_and_unfinished_none():
@@ -125,7 +127,7 @@ def test_late_tasks_earn_half_and_unfinished_none():
 
 
 def test_look_points_need_decor_and_music_finished():
-    assert happiness(wedding_a(skip=("T7",))[1])["look"] == 3
+    assert happiness(wedding_a(skip=("T7",))[1])["look"] == 5
 
 
 def test_postponing_comes_off_the_total():

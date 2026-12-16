@@ -16,9 +16,11 @@ import copy
 from sim import engine
 from sim.engine import (due_week, find_task, happiness, happiness_max, is_late, is_ready,
                         profit, task_key, unfinished, postpone_cost, can_postpone,
-                        describe_problem, SEARCH_CAP_HOURS)
+                        describe_problem, problem_title, risk_price, risk_purchases,
+                        SEARCH_CAP_HOURS)
 from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, MAX_TRAININGS,
-                           MAX_POSTPONEMENTS, POSTPONE_HAPPINESS, SEGMENTS, AT_RISK_WEEKS)
+                           MAX_POSTPONEMENTS, POSTPONE_HAPPINESS, SEGMENTS, AT_RISK_WEEKS,
+                           RISKS, BACKUP_VENDORS, TIER_PRICES, LOOK_POINTS)
 
 
 def new_game(seed=1):
@@ -48,6 +50,7 @@ def _choose(state, cmd):
     if cmd["option"] not in (1, 2):
         raise ValueError("Pick option 1 or 2.")
     engine.choose_option(state, _task(cmd), cmd["option"] - 1)
+    engine.run_held_checks(state)
 
 
 def _decide(state, cmd):
@@ -60,6 +63,14 @@ def _fix(state, cmd):
     if not isinstance(cmd["pay"], bool):
         raise ValueError("'pay' must be true or false.")
     engine.answer_fix(state, str(cmd["wedding"]).upper(), pay=cmd["pay"])
+
+
+def _buy(state, cmd):
+    engine.buy_risk(state, str(cmd["wedding"]).upper(), str(cmd["risk"]).lower())
+
+
+def _tier(state, cmd):
+    engine.set_tier(state, _task(cmd), str(cmd["tier"]).capitalize())
 
 
 def _end_week(state, cmd):
@@ -84,13 +95,18 @@ COMMANDS = {
                  lambda s, c: engine.cancel_training(s, _staff(s, c))),
     "search":   (("task", "on"), "Venue or catering: keep searching past the effort.",
                  lambda s, c: engine.set_keep_searching(s, _task(c), _on(c))),
+    "buy_risk": (("wedding", "risk"), "Buy cover: rain, dj, officiant or vendors (backup vendor list).",
+                 _buy),
+    "set_tier": (("task", "tier"), "Decor or music: Budget, Standard or Premium. Also answers a "
+                 "tier prompt.", _tier),
     "choose_option": (("task", "option"), "Book option 1 (cheaper) or 2 (nicer).", _choose),
     "decide_wedding": (("wedding", "choice"), "Answer postpone or go ahead: postpone or go_ahead.",
                        _decide),
     "answer_fix": (("wedding", "pay"), "Answer the fix prompt: pay true or false.", _fix),
     "end_week": ((), "Play the week.", _end_week),
 }
-ANSWERS = ("choose_option", "decide_wedding", "answer_fix")   # commands that answer a pending decision
+ANSWERS = ("choose_option", "decide_wedding", "answer_fix")
+# set_tier answers a pending decision only when its task is waiting on a tier   # commands that answer a pending decision
 
 
 def apply(state, command):
@@ -113,7 +129,8 @@ def apply(state, command):
         state.__dict__.update(before.__dict__)
         return dict(ok=False, error=str(err), events=[], view=view(state))
     # Picks, postpone answers and fixes answer what the week just played turned up
-    week = before.week - 1 if kind in ANSWERS and before.week > 1 else before.week
+    answering = kind in ANSWERS or (kind == "set_tier" and _task(command) in before.pending_tiers)
+    week = before.week - 1 if answering and before.week > 1 else before.week
     events = diff_events(before, state, week)
     state.log.extend(events)
     return dict(ok=True, error=None, events=events, view=view(state))
@@ -151,6 +168,15 @@ def diff_events(before, after, week):
                 events.append(_event(week, "options_ready",
                                      f"{key} {_task_name(task.id)} has two options: {offers}",
                                      wedding=wedding.id, task=key))
+            if key in after.pending_tiers and key not in before.pending_tiers:
+                events.append(_event(week, "tier_needed",
+                                     f"{key} {_task_name(task.id)} finished with no tier picked.",
+                                     wedding=wedding.id, task=key))
+            if task.has_tiers and old.price is None and task.price is not None:
+                events.append(_event(week, "tier_booked",
+                                     f"{key} {_task_name(task.id)}: {task.tier} for ${task.price:,.0f}.",
+                                     wedding=wedding.id, task=key, tier=task.tier,
+                                     price=task.price))
             if old.stars is None and task.stars is not None:
                 events.append(_event(week, "option_booked",
                                      f"Booked {task.stars} stars for ${task.price:,.0f}.",
@@ -174,6 +200,15 @@ def diff_events(before, after, week):
 def _wedding_events(week, old, wedding, before, after):
     events = []
     wid = wedding.id
+    for rid in wedding.risks_bought:
+        if rid not in old.risks_bought:
+            name = "backup vendor list" if rid == BACKUP_VENDORS else RISKS[rid]["cover"].lower()
+            events.append(_event(week, "risk_bought", f"Wedding {wid}: bought the {name}.",
+                                 wedding=wid, risk=rid))
+    if wid in after.held_checks and wid not in before.held_checks:
+        events.append(_event(week, "wedding_held",
+                             f"Wedding {wid} is this week: it goes ahead once you make your picks.",
+                             wedding=wid))
     if wedding.postponements > old.postponements:
         events.append(_event(week, "wedding_postponed",
                              f"Wedding {wid} moved to week {wedding.wedding_week}.",
@@ -208,6 +243,11 @@ def _wedding_events(week, old, wedding, before, after):
         if not (seg == start and announced):
             events.append(_event(week, "day_segment", f"{hour}:00 {name}",
                                  wedding=wid, hour=hour, segment=name))
+            for hit in day.covered:
+                if hit.segment == seg:
+                    events.append(_event(week, "risk_covered",
+                                         RISKS[hit.risk_id]["covered_text"].format(hour=hit.hour),
+                                         wedding=wid, risk=hit.risk_id))
         for i, p in enumerate(day.problems):
             if p.segment != seg:
                 continue
@@ -217,11 +257,13 @@ def _wedding_events(week, old, wedding, before, after):
                 else:
                     text = "Left unfixed."
                 events.append(_event(week, "fix_result", text, wedding=wid, task=p.task_id,
+                                     risk=p.risk_id,
                                      paid=p.paid, fixed=p.fixed, cost=p.fix_cost if p.paid else 0))
             if p is day.pending and (was_pending is None or old.day.problems.index(was_pending) != i):
                 events.append(_event(week, "problem",
-                                     f"Problem with {p.task_id} {_task_name(p.task_id)}: "
+                                     f"Problem with {problem_title(p)}: "
                                      f"{describe_problem(p)}", wedding=wid, task=p.task_id,
+                                     risk=p.risk_id,
                                      fix_cost=p.fix_cost, fix_chance=p.fix_chance))
     if day.done and not (old.day and old.day.done):
         score = happiness(wedding)
@@ -264,7 +306,15 @@ def _task_view(state, task, wedding):
         search_cap=SEARCH_CAP_HOURS if task.has_options else None,
         options=[dict(number=i, stars=o.stars, price=o.price)
                  for i, o in enumerate(task.options, 1)],
+        has_tiers=task.has_tiers, tier=task.tier,
+        tiers=_tiers_view(task),
     )
+
+
+def _tiers_view(task):
+    if not task.has_tiers:
+        return []
+    return [dict(tier=t, price=p, look_points=LOOK_POINTS[t]) for t, p in TIER_PRICES[task.id].items()]
 
 
 def _happiness_view(wedding):
@@ -286,10 +336,12 @@ def _day_view(state, wedding):
             when = "now"
         else:
             when = "upcoming"
-        problems = [dict(task=p.task_id, name=_task_name(p.task_id), text=describe_problem(p),
+        problems = [dict(task=p.task_id, risk=p.risk_id, name=problem_title(p), text=describe_problem(p),
                          fix_cost=p.fix_cost, fix_chance=p.fix_chance, paid=p.paid, fixed=p.fixed)
                     for p in day.problems if p.segment == i and (p.paid is not None or p is day.pending)]
-        segments.append(dict(hour=hour, name=name, state=when, problems=problems))
+        covered = [dict(risk=h.risk_id, text=RISKS[h.risk_id]["covered_text"].format(hour=h.hour))
+                   for h in day.covered if h.segment == i and when != "upcoming"]
+        segments.append(dict(hour=hour, name=name, state=when, problems=problems, covered=covered))
     spent = sum(p.fix_cost for p in day.problems if p.paid)
     return dict(done=day.done, segments=segments, fix_spent=spent)
 
@@ -317,7 +369,25 @@ def _wedding_view(state, wedding):
         tasks_done=sum(t.done_week is not None for t in wedding.tasks),
         tasks_total=len(wedding.tasks), booked=booked, tasks=tasks,
         happiness=_happiness_view(wedding), day=_day_view(state, wedding),
+        outdoor=wedding.outdoor, risks=_risks_view(state, wedding),
     )
+
+
+def _risks_view(state, wedding):
+    """Every cover this wedding can buy, with this week's price (None once the wedding is over)."""
+    rows = []
+    for rid in risk_purchases(wedding):
+        if rid == BACKUP_VENDORS:
+            row = dict(risk=rid, name="Backup vendor list", cover="Backup vendor list", odds=None,
+                       hour=None)
+        else:
+            r = RISKS[rid]
+            row = dict(risk=rid, name=r["name"], cover=r["cover"], odds=r["odds"], hour=r["hour"],
+                       fix_cost=r["fix_cost"], fix_chance=r["fix_chance"])
+        row.update(bought=rid in wedding.risks_bought,
+                   price=risk_price(state, wedding, rid) if wedding.status == "planned" else None)
+        rows.append(row)
+    return rows
 
 
 def _pending_view(state):
@@ -329,6 +399,10 @@ def _pending_view(state):
                             name=_task_name(task.id),
                             options=[dict(number=i, stars=o.stars, price=o.price)
                                      for i, o in enumerate(task.options, 1)]))
+    for key in state.pending_tiers:
+        wedding, task = find_task(state, key)
+        pending.append(dict(type="set_tier", wedding=wedding.id, task=key,
+                            name=_task_name(task.id), tiers=_tiers_view(task)))
     for wid in state.pending_weddings:
         wedding = engine.find_wedding(state, wid)
         pending.append(dict(type="decide_wedding", wedding=wid,
@@ -342,8 +416,8 @@ def _pending_view(state):
     for wid in state.pending_fixes:
         wedding = engine.find_wedding(state, wid)
         p = wedding.day.pending
-        pending.append(dict(type="answer_fix", wedding=wid, task=p.task_id,
-                            name=_task_name(p.task_id), text=describe_problem(p),
+        pending.append(dict(type="answer_fix", wedding=wid, task=p.task_id, risk=p.risk_id,
+                            name=problem_title(p), text=describe_problem(p),
                             hour=p.hour, fix_cost=p.fix_cost, fix_chance=p.fix_chance))
     return pending
 

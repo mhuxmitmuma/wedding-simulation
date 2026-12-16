@@ -37,7 +37,9 @@ def print_status(v):
             else:
                 status = f"{t['hours_left']:g}h left" + (" (late)" if t["status"] == "late" else "")
             extra = ""
-            if t["stars"]:
+            if t["has_tiers"]:
+                extra = f"  {t['tier'] or 'no tier'}" + (f", ${t['price']:,.0f}" if t["price"] else "")
+            elif t["stars"]:
                 extra = f"  {t['stars']} stars, ${t['price']:,.0f}"
             elif t["has_options"] and t["done_week"] is None and (
                     t["keep_searching"] or t["extra_search"]):
@@ -45,6 +47,10 @@ def print_status(v):
             name = t["name"] + (" *" if t["required"] else "")
             print(f"  {t['key']:<6}{name:<27} due wk {t['due_week']:<3}"
                   f"{status:<24} {t['assigned'] or '-':<4}{extra}")
+        if w["status"] == "planned":
+            covers = [f"{r['risk']} ({r['cover'].lower()}) " + ("bought" if r["bought"] else f"${r['price']:,.0f}")
+                      for r in w["risks"]]
+            print(f"  Cover: {'; '.join(covers)}")
     for s in v["staff"]:
         queue = " > ".join(s["queue"]) or "(empty)"
         flags = " TRAINING" if s["training"] else " OT" if s["overtime"] else ""
@@ -67,6 +73,9 @@ HELP = f"""Commands:
   overtime <staff> on|off up to {OVERTIME_MAX_HOURS} hours this week, extra hours at {OVERTIME_PAY_MULT:g}x pay (resets weekly)
   train <staff>           send someone to training this week: no work, +{TRAINING_SPEED_GAIN:g} speed, +${TRAINING_RATE_RAISE:g}/h
   untrain <staff>         cancel this week's training
+  buy <wedding> <risk>    buy cover, e.g. buy A rain (rain, dj, officiant, vendors); prices rise
+                          from 4 weeks before the wedding
+  tier <task> <tier>      decor (T7) or music (T8): Budget, Standard or Premium, e.g. tier A:T7 Premium
   next                    play the week
   quit                    stop"""
 
@@ -90,6 +99,10 @@ def parse(line):
         return {"type": "overtime", "staff": args[0], "on": onoff[args[1].lower()]}
     if cmd in ("train", "untrain") and len(args) == 1:
         return {"type": cmd, "staff": args[0]}
+    if cmd == "buy" and len(args) == 2:
+        return {"type": "buy_risk", "wedding": args[0], "risk": args[1]}
+    if cmd == "tier" and len(args) == 2:
+        return {"type": "set_tier", "task": args[0], "tier": args[1]}
     if cmd == "search" and len(args) == 2 and args[1].lower() in onoff:
         return {"type": "search", "task": args[0], "on": onoff[args[1].lower()]}
     return None
@@ -97,9 +110,10 @@ def parse(line):
 
 def print_events(events):
     for event in events:
-        if event["type"] in ("option_booked", "fix_result", "problem") or event["type"] == "day_segment":
+        if event["type"] in ("option_booked", "tier_booked", "fix_result", "problem", "risk_covered",
+                             "day_segment"):
             print("   ", event["text"])
-        elif event["type"] not in ("week_ended", "options_ready"):   # the prompt shows options
+        elif event["type"] not in ("week_ended", "options_ready", "tier_needed"):   # prompts show these
             print(" *", event["text"])
 
 
@@ -117,6 +131,8 @@ def handle(state, line, ask=input):
     if not result["ok"]:
         print(result["error"])
         return True
+    if command["type"] in ("buy_risk", "set_tier"):
+        print_events(result["events"])
     if command["type"] == "end_week":
         shown = [e for e in result["events"] if e["type"] != "week_ended"]
         print_events(shown or [{"type": "note", "text": "Nothing finished this week."}])
@@ -130,7 +146,7 @@ def answer_pending(state, result, ask=input):
     while result["view"]["pending"]:
         p = result["view"]["pending"][0]
         command = {"choose_option": ask_option, "decide_wedding": ask_wedding,
-                   "answer_fix": ask_fix}[p["type"]](p, ask)
+                   "answer_fix": ask_fix, "set_tier": ask_tier}[p["type"]](p, ask)
         result = apply(state, command)
         if not result["ok"]:
             print(result["error"])
@@ -151,6 +167,18 @@ def ask_option(p, ask):
         if answer in ("1", "2"):
             return {"type": "choose_option", "task": p["task"], "option": int(answer)}
         print("Type 1 or 2.")
+
+
+def ask_tier(p, ask):
+    print(f"\n{p['task']} {p['name']} for wedding {p['wedding']} finished with no tier.")
+    for i, t in enumerate(p["tiers"], 1):
+        print(f"  {i}) {t['tier']} ${t['price']:,.0f}, {t['look_points']} happiness")
+    numbers = [str(i) for i in range(1, len(p["tiers"]) + 1)]
+    while True:
+        answer = ask(f"Pick 1-{len(numbers)}: ").strip()
+        if answer in numbers:
+            return {"type": "set_tier", "task": p["task"], "tier": p["tiers"][int(answer) - 1]["tier"]}
+        print(f"Type a number from 1 to {len(numbers)}.")
 
 
 def ask_wedding(p, ask):
@@ -187,7 +215,7 @@ def print_card(w):
     most = score["max"]
     print(f"    On time        {score['on_time']:g} / {most['on_time']:g}")
     print(f"    Quality        {score['quality']:g} / {most['quality']:g}")
-    print(f"    Look and feel  {score['look']:g} / {most['look']:g} (placeholder until decor and music tiers)")
+    print(f"    Look and feel  {score['look']:g} / {most['look']:g}")
     print(f"    The day        {score['day']:g} / {most['day']:g}")
     if score["postponed"]:
         print(f"    Postponed      {score['postponed']:g}")
