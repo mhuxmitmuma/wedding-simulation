@@ -52,9 +52,67 @@ PRICE_PER_GUEST = {             # $ per guest, by stars 1 to 5, keyed by the tas
 
 # --- Wedding check and postponing (end of the wedding week) ---------------------------
 POSTPONE_FEE_SHARE = 0.10       # cost of each postponed week, as a share of the fee
-POSTPONE_HAPPINESS = -5         # happiness per postponed week (used once happiness is built)
+POSTPONE_HAPPINESS = -5         # happiness per postponed week, taken off the total
 MAX_POSTPONEMENTS = 2           # postponements allowed per wedding; never past SEASON_WEEKS
 FAILED_FEE_SHARE = 0.0          # share of the fee kept when a wedding fails (0 = no fee)
+
+# --- Wedding day (sheet section 5) -------------------------------------------------
+# Played hour by hour after the wedding goes ahead. At each segment, every linked task
+# rolls once for a problem. A problem pauses the day for a pay-to-fix prompt.
+DAY_START_HOUR = 12             # first hour of the day (24-hour clock)
+DAY_END_HOUR = 23               # last hour of the day
+SEGMENTS = [                    # hour, segment, linked tasks
+    (12, "Setup", ["T7", "T12"]),
+    (14, "Guests arrive", ["T2", "T6"]),
+    (15, "Ceremony", ["T3", "T4", "T9"]),
+    (17, "Dinner", ["T5", "T10"]),
+    (19, "Speeches and toasts", ["T11"]),
+    (20, "Dancing", ["T8"]),
+    (23, "Wrap-up", []),
+]
+PROBLEM_TEXT = {                # task: (what goes wrong if it was done, if it was never done)
+    "T2":  ("Some guests on the list never got a seat card.", "Nobody is sure who was invited."),
+    "T3":  ("The venue double-booked the ceremony room.", "The venue isn't ready."),
+    "T4":  ("The officiant has the wrong license paperwork.", "There's no officiant."),
+    "T5":  ("The caterer is short on staff.", "The caterer isn't ready."),
+    "T6":  ("Invitations went out with the wrong time.", "Invitations never went out."),
+    "T7":  ("The florist delivered half the order.", "There are no decorations."),
+    "T8":  ("The band's sound system won't work.", "There's no music."),
+    "T9":  ("The photographer went to the wrong venue.", "There's no photographer."),
+    "T10": ("The caterer prepared for the wrong number of guests.", "The caterer never got a headcount."),
+    "T11": ("The run sheet has the speeches in the wrong order.", "There's no run sheet."),
+    "T12": ("A vendor never got the final confirmation.", "No vendor was confirmed."),
+}
+EARLY_WEEKS = 2                 # finished this many weeks before its due week counts as early
+PROBLEM_CHANCE_EARLY = 0.02     # problem odds for a task finished early
+PROBLEM_CHANCE_ON_TIME = 0.05   # problem odds for a task finished on time
+PROBLEM_CHANCE_PER_WEEK_LATE = 0.15  # added odds per week late
+PROBLEM_CHANCE_LATE_CAP = 0.50  # most odds for a late task
+PROBLEM_CHANCE_UNFINISHED = 1.0 # odds for a task never finished
+RUN_SHEET_TASK = "T11"          # if this is late or unfinished, every other segment gets riskier
+RUN_SHEET_PENALTY = 0.10        # added to the odds of every task in every other segment
+FIX_COST_MIN = 500              # lowest fix cost for a task problem
+FIX_COST_SHARE = 0.5            # fix cost as a share of the task's vendor cost
+FIX_SUCCESS_FINISHED = 0.8      # chance a fix works if the task was finished (late or not)
+FIX_SUCCESS_UNFINISHED = 0.4    # chance a fix works if the task was never finished
+
+# --- Client happiness (sheet section 6) -------------------------------------------
+REQUIRED_ON_TIME_POINTS = 4     # on-time points for a required task (4 x 4 = 16)
+OPTIONAL_ON_TIME_POINTS = 3     # on-time points for an optional task (8 x 3 = 24)
+LATE_POINTS_SHARE = 0.5         # a late task earns this share of its points; never finished earns 0
+QUALITY_POINTS_PER_STAR = 3     # per venue star and per catering star (30 at 5 + 5 stars)
+LOOK_TASKS = ("T7", "T8")       # decor and music: look-and-feel points
+LOOK_POINTS_IF_DONE = 3         # placeholder (Standard tier) per look task finished, until tiers exist
+DAY_POINTS_START = 20           # points for the day itself before problems
+UNFIXED_PROBLEM_PENALTY = 5     # day points lost per problem left unfixed
+FIXED_PROBLEM_PENALTY = 1       # day points lost per problem fixed
+HAPPINESS_MIN, HAPPINESS_MAX = 0, 100   # total happiness is kept inside this range
+HAPPINESS_LABELS = [            # lowest score for each label, highest first
+    (85, "Delighted"),
+    (70, "Happy"),
+    (50, "Mixed"),
+    (0, "Disappointed"),
+]
 
 # --- Tasks -----------------------------------------------------------------------
 # id, name, skill, effort range, depends on, lead weeks, required
