@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wedding Simulation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5l9 16H3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.2v.1" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-late" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v6M12 16.3v.1" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9.5" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z" fill="currentColor"/></symbol>
+  <symbol id="i-star-o" viewBox="0 0 24 24"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  <symbol id="i-star-h" viewBox="0 0 24 24"><defs><clipPath id="half"><rect width="12" height="24"/></clipPath></defs><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path clip-path="url(#half)" d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z" fill="currentColor"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M6 4h9l3 3v13H6z M9 10h6M9 14h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-rings" viewBox="0 0 48 48"><circle cx="18" cy="28" r="11" fill="none" stroke="currentColor" stroke-width="3"/><circle cx="30" cy="28" r="11" fill="none" stroke="currentColor" stroke-width="3"/><path d="M27 10l3-4 3 4-3 3z" fill="currentColor"/></symbol>
+</svg>
+
+<!-- Shown while Python and the game rules load -->
+<section class="screen" id="s-loading">
+  <div class="page loading">
+    <svg class="rings" aria-hidden="true"><use href="#i-rings"/></svg>
+    <h1>Wedding Simulation</h1>
+    <p class="muted" id="load-status" role="status" aria-live="polite">Starting…</p>
+  </div>
+</section>
+
+<!-- Weekly dashboard -->
+<section class="screen" id="s-dashboard" hidden>
+  <header class="top">
+    <div class="brand">
+      <svg class="rings" aria-hidden="true"><use href="#i-rings"/></svg>
+      <div><h1 id="week-title">Week 1</h1><small id="season-note"></small></div>
+    </div>
+    <div class="week"><div class="weekbar" id="weekbar"></div></div>
+    <div class="stats" id="stats"></div>
+    <div class="end">
+      <button class="quiet small" data-act="new-game">New game</button>
+      <button class="primary" id="end-week" data-cmd='{"type":"end_week"}'>End week</button>
+    </div>
+  </header>
+  <div class="banner" id="banner" hidden></div>
+
+  <main>
+    <div class="weddings" id="weddings"></div>
+
+    <div class="work">
+      <section class="panel" aria-labelledby="tasks-h">
+        <header>
+          <h2 id="tasks-h">Tasks</h2>
+          <div class="filters" role="group" aria-label="Show" id="filters"></div>
+        </header>
+        <div class="scroll">
+          <table class="stack">
+            <thead><tr><th>Task</th><th>Skill</th><th>Hours left</th><th>Due</th><th>Assigned</th><th>Status</th></tr></thead>
+            <tbody id="tasks"></tbody>
+          </table>
+        </div>
+        <p class="muted" style="font-size:13px;margin-top:10px"><span class="req"><svg class="i"><use href="#i-star"/></svg>Required</span> the wedding fails if this isn't finished by the wedding week.</p>
+      </section>
+
+      <aside class="panel" aria-labelledby="staff-h">
+        <header><h2 id="staff-h">Staff</h2><span class="muted" style="font-size:13px">Work goes top to bottom</span></header>
+        <div class="staff" id="staff"></div>
+      </aside>
+    </div>
+
+    <section class="panel" aria-labelledby="log-h">
+      <header><h3 id="log-h">Last week</h3></header>
+      <ul class="log" id="log"></ul>
+    </section>
+  </main>
+</section>
+
+<!-- Happiness card after a wedding day -->
+<section class="screen" id="s-happiness" hidden></section>
+
+<!-- Season results -->
+<section class="screen" id="s-season" hidden></section>
+
+<!-- Popups: pending decisions and each wedding's Extras -->
+<div class="overlay" id="overlay" role="dialog" aria-modal="true" aria-labelledby="dialog-h">
+  <div class="dialog" id="dialog"></div>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
