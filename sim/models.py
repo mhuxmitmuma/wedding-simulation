@@ -61,6 +61,7 @@ class Task:
     closed: bool = False         # never finished: closed when its wedding was held or failed
     has_tiers: bool = False      # decor and music: priced by a Budget/Standard/Premium tier
     tier: str | None = None      # decor and music: the tier picked (charged when the task finishes)
+    work: dict[int, dict[str, float]] = field(default_factory=dict)   # week -> staff -> hours worked (Gantt)
 
 @dataclass
 class Wedding:

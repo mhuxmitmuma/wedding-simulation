@@ -238,3 +238,79 @@ button.toggle { border: 0; background: none; padding: 4px 0; min-height: 32px; c
 .dayline li { display: grid; grid-template-columns: 48px auto minmax(0, 1fr); gap: 8px; }
 .dayline time { font-weight: 600; font-variant-numeric: tabular-nums; }
 .dialog { max-height: calc(100vh - 32px); overflow-y: auto; }
+
+/* --- Tabs: This week / Gantt --------------------------------------------------------- */
+main[hidden] { display: none; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tabs { display: flex; gap: 4px; max-width: 1320px; margin: 0 auto; padding: 14px 20px 0; border-bottom: 1px solid var(--line); }
+.tabs button { border: 1px solid transparent; border-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; background: none;
+  color: var(--muted); font-weight: 600; margin-bottom: -1px; }
+.tabs button[aria-selected=true] { background: var(--bg); border-color: var(--line); color: var(--primary);
+  box-shadow: inset 0 3px var(--primary); }
+
+/* --- Gantt chart --------------------------------------------------------------------- */
+/* One muted colour per staff member, always shown with their initial */
+:root {
+  --staff-0: light-dark(#4F6E58, #9DC2A6);   /* sage */
+  --staff-1: light-dark(#6E5682, #C3A9D6);   /* plum */
+  --staff-2: light-dark(#8E5E3E, #DDAE8C);   /* clay */
+  --staff-3: light-dark(#4D6478, #A7BED2);   /* slate */
+  --staff-x: light-dark(#8A867E, #8F8B83);   /* unassigned */
+  --on-staff: light-dark(#FFFFFF, #161815);
+  --crit: light-dark(#2B2A27, #F3F0EA);
+}
+.sc0 { --s: var(--staff-0); } .sc1 { --s: var(--staff-1); } .sc2 { --s: var(--staff-2); } .sc3 { --s: var(--staff-3); } .scx { --s: var(--staff-x); }
+
+.glegend { list-style: none; margin: 0 0 14px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: var(--muted); }
+.glegend li { display: inline-flex; align-items: center; gap: 6px; }
+.key { display: inline-grid; place-items: center; width: 22px; height: 16px; border-radius: 3px; font-size: 11px; font-weight: 700; }
+.key.k-window { border: 1.5px dashed var(--muted); }
+.key.k-actual { background: var(--staff-x); }
+.key.k-forecast { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--staff-x) 35%, transparent) 0 3px, transparent 3px 6px);
+  border: 1.5px solid var(--staff-x); }
+.key.k-due { width: auto; color: var(--late-ink); font-size: 13px; }
+.key.k-now { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.glegend .key[class*=sc] { background: var(--s); color: var(--on-staff); }
+svg.ring { color: var(--accent); width: 18px; height: 18px; }
+.crit { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .02em; padding: 0 5px; border-radius: var(--radius-badge);
+  border: 1.5px solid var(--crit); color: var(--crit); line-height: 16px; }
+
+.gantt { --label: minmax(200px, 250px); min-width: 820px; display: grid; font-size: 13px; }
+.ghead, .ggroup, .grow { display: grid; grid-template-columns: var(--label) minmax(0, 1fr); position: relative; }
+.ghead { grid-template-columns: var(--label) repeat(var(--weeks), minmax(0, 1fr)); border-bottom: 1px solid var(--line);
+  position: sticky; top: 0; background: var(--panel); z-index: 3; }
+.gh { text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); padding: 6px 0; }
+.gh.glabel { text-align: start; padding-inline-start: 4px; }
+.gh.now { color: var(--ink); background: color-mix(in srgb, var(--accent) 28%, transparent); border-radius: 4px 4px 0 0; }
+.glabel { padding: 6px 8px 6px 4px; line-height: 1.3; }
+.glabel b { font-weight: 600; }
+.glabel small { display: flex; gap: 4px; align-items: center; color: var(--muted); font-size: 12px; }
+.glabel small.warn { color: var(--late-ink); font-weight: 600; }
+.glabel .req svg { width: 12px; height: 12px; }
+.gtrack { display: grid; grid-template-columns: repeat(var(--weeks), minmax(0, 1fr)); grid-template-rows: minmax(36px, 1fr);
+  align-items: center; position: relative;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(100% / var(--weeks) - 1px), var(--line) 0 calc(100% / var(--weeks))); }
+.gtrack > * { grid-row: 1; }
+.ggroup { background: var(--wbg); border-block: 1px solid var(--line); }
+.ggroup .glabel { color: var(--w); font-weight: 700; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ggroup .ring { justify-self: center; z-index: 2; }
+.grow { border-bottom: 1px solid var(--line); }
+.grow:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.grow:hover, .grow:focus-visible { background: color-mix(in srgb, var(--tint) 45%, transparent); }
+.gnow { align-self: stretch; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.gwed { align-self: stretch; border-inline: 2px solid color-mix(in srgb, var(--w) 55%, transparent); }
+.gwin { align-self: stretch; margin: 5px 1px; border: 1.5px dashed var(--muted); border-radius: 4px; z-index: 1; }
+.gb { height: 22px; margin: 0 2px; border-radius: 3px; display: grid; place-items: center; font-size: 11px; font-weight: 700; z-index: 2; }
+.gb.actual { background: var(--s); color: var(--on-staff); }
+.gb.forecast { color: var(--s); border: 1.5px solid var(--s);
+  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--s) 30%, transparent) 0 3px, transparent 3px 6px), var(--panel); }
+.gdue { justify-self: end; margin-inline-end: -6px; color: var(--late-ink); font-size: 13px; z-index: 3; line-height: 1; }
+.grow.critical .gwin { border: 2px solid var(--crit); }
+.grow.done .glabel b { color: var(--muted); }
+.gtip { display: none; position: absolute; left: 260px; top: 100%; z-index: 5; min-width: 260px; max-width: 420px; padding: 10px 12px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 10px 28px rgb(0 0 0 / .18);
+  font-size: 13px; line-height: 1.45; pointer-events: none; }
+.gtip div:first-child { font-weight: 700; }
+.grow:hover .gtip, .grow:focus-visible .gtip { display: block; }
+.gb em { font-style: normal; }
+.gb.forecast em { background: var(--panel); padding: 0 3px; border-radius: 2px; line-height: 14px; }

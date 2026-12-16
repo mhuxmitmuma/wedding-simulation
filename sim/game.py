@@ -451,4 +451,67 @@ def view(state):
         weddings=weddings, staff=staff, pending=pending,
         can_end_week=not pending and not over,
         last_week=[e for e in state.log if e["week"] == state.week - 1],
+        gantt=gantt_view(state),
+    )
+
+
+# --- Gantt tab -------------------------------------------------------------------------
+
+def _initials(names):
+    """Shortest start of each name that no one else shares (Sam, Pat, Jo -> S, P, J)."""
+    out = {}
+    for name in names:
+        n = 1
+        while n < len(name) and any(o != name and o[:n] == name[:n] for o in names):
+            n += 1
+        out[name] = name[:n]
+    return out
+
+
+def _blocks(work):
+    """{week: {staff: hours}} -> one block per week, most hours first."""
+    return [dict(week=w, hours=round(sum(h.values()), 2),
+                 staff=[dict(name=n, hours=round(x, 2))
+                        for n, x in sorted(h.items(), key=lambda kv: -kv[1])])
+            for w, h in sorted(work.items())]
+
+
+def gantt_view(state):
+    """Rows for the Gantt tab: one per task, grouped by wedding. Each row has its target
+    window (planned), the weeks actually worked, the forecast if queues play out unchanged,
+    its due week, and slack and critical from the critical path."""
+    ahead = engine.forecast(state)
+    initials = _initials(list(state.staff))
+    weddings = []
+    for wedding in state.weddings:
+        path = engine.critical_path(state, wedding)
+        rows = []
+        for task in wedding.tasks:
+            key = task_key(task)
+            cp = path.get(task.id)
+            start, end = engine.target_window(task, wedding)
+            done_past = task.done_week is not None
+            fc = ahead[key]
+            rows.append(dict(
+                key=key, id=task.id, name=_task_name(task.id), required=task.required,
+                status=task_status(state, task, wedding), due_week=due_week(task, wedding),
+                window=dict(start=start, end=end), done_week=task.done_week,
+                hours_left=round(task.effort_left, 2),
+                assigned=task.assigned[0] if task.assigned else None,
+                depends_on=list(task.depends_on),
+                actual=_blocks({w: h for w, h in task.work.items() if w < state.week}),
+                forecast=[] if done_past else _blocks(fc["work"]),
+                forecast_finish=None if done_past else fc["finish"],
+                forecast_late=(not done_past and task.assigned != []
+                               and (fc["finish"] is None or fc["finish"] > due_week(task, wedding))),
+                weeks_left=cp["weeks_left"] if cp else 0,
+                slack=cp["slack"] if cp else None,
+                critical=bool(cp and cp["critical"]),
+            ))
+        weddings.append(dict(id=wedding.id, status=wedding.status, wedding_week=wedding.wedding_week,
+                             planned_week=wedding.planned_week, rows=rows))
+    return dict(
+        weeks=SEASON_WEEKS, now=state.week,
+        staff=[dict(name=n, initial=initials[n], color=i) for i, n in enumerate(state.staff)],
+        weddings=weddings,
     )

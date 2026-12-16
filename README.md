@@ -27,7 +27,7 @@ GitHub's Jekyll step from hiding `sim/__init__.py` (Jekyll drops files starting 
 ## Files
 
 - `sim/game.py`: the one doorway, `apply(state, command)`, used by both the web page and the terminal.
-- `web/index.html`, `web/app.js`, `web/style.css`: the game screen.
+- `web/index.html`, `web/app.js`, `web/style.css`: the game screen, with a "This week" tab and a Gantt tab. The Gantt data (worked weeks, forecast, critical path, slack) is built by `sim/game.py` `gantt_view` and `sim/engine.py` `forecast` / `critical_path`.
 - `web/engine.js`, `web/bridge.py`: load the engine into the browser and pass commands as JSON.
 - `web/mockup/`: the static design mockup the game screen was built from.
 - `python -m sim.playtest`: bots play many seasons to check balance.
