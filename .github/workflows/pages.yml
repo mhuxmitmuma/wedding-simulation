@@ -37,7 +37,7 @@ jobs:
       - name: Build the site (same folder layout as running locally)
         run: |
           mkdir -p _site
-          cp -r web sim _site/
+          cp -r web sim .nojekyll _site/
           rm -rf _site/sim/__pycache__ _site/web/__pycache__
           echo '<!DOCTYPE html><meta http-equiv="refresh" content="0; url=web/"><a href="web/">Play the game</a>' > _site/index.html
       - uses: actions/configure-pages@v5
