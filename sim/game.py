@@ -95,6 +95,9 @@ COMMANDS = {
                  lambda s, c: engine.cancel_training(s, _staff(s, c))),
     "search":   (("task", "on"), "Venue or catering: keep searching past the effort.",
                  lambda s, c: engine.set_keep_searching(s, _task(c), _on(c))),
+    "rush":     (("task",), "Rush a queued task: halve its hours left, paying double the assigned "
+                 "person's rate for the hours saved.",
+                 lambda s, c: engine.rush_task(s, _task(c))),
     "buy_risk": (("wedding", "risk"), "Buy cover: rain, dj, officiant or vendors (backup vendor list).",
                  _buy),
     "set_tier": (("task", "tier"), "Decor or music: Budget, Standard or Premium. Also answers a "
@@ -177,6 +180,14 @@ def diff_events(before, after, week):
                                      f"{key} {_task_name(task.id)}: {task.tier} for ${task.price:,.0f}.",
                                      wedding=wedding.id, task=key, tier=task.tier,
                                      price=task.price))
+            if task.rushes > old.rushes:
+                cost = task.rush_spent - old.rush_spent
+                cut = old.effort_left - task.effort_left
+                events.append(_event(week, "task_rushed",
+                                     f"{key} {_task_name(task.id)} rushed: {cut:g}h of work cut "
+                                     f"for ${cost:,.0f}.",
+                                     wedding=wedding.id, task=key, hours_cut=round(cut, 2),
+                                     cost=cost))
             if old.stars is None and task.stars is not None:
                 events.append(_event(week, "option_booked",
                                      f"Booked {task.stars} stars for ${task.price:,.0f}.",
@@ -308,7 +319,17 @@ def _task_view(state, task, wedding):
                  for i, o in enumerate(task.options, 1)],
         has_tiers=task.has_tiers, tier=task.tier,
         tiers=_tiers_view(task),
+        rushed=task.rushes > 0, rush_spent=task.rush_spent, rush=_rush_view(state, task),
     )
+
+
+def _rush_view(state, task):
+    """The Rush button: can it be pressed now, what it cuts and costs, or why not."""
+    try:
+        cut, cost = engine.rush_quote(state, task)
+    except ValueError as err:
+        return dict(available=False, reason=str(err), hours_cut=None, cost=None)
+    return dict(available=True, reason=None, hours_cut=cut, cost=cost)
 
 
 def _tiers_view(task):

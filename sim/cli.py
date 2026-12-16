@@ -44,6 +44,8 @@ def print_status(v):
             elif t["has_options"] and t["done_week"] is None and (
                     t["keep_searching"] or t["extra_search"]):
                 extra = f"  searching +{t['extra_search']:g}h" + ("" if t["keep_searching"] else " (stopping)")
+            if t["rushed"]:
+                extra += f"  rushed ${t['rush_spent']:,.0f}"
             name = t["name"] + (" *" if t["required"] else "")
             print(f"  {t['key']:<6}{name:<27} due wk {t['due_week']:<3}"
                   f"{status:<24} {t['assigned'] or '-':<4}{extra}")
@@ -75,6 +77,8 @@ HELP = f"""Commands:
   untrain <staff>         cancel this week's training
   buy <wedding> <risk>    buy cover, e.g. buy A rain (rain, dj, officiant, vendors); prices rise
                           from 4 weeks before the wedding
+  rush <task>             halve a queued task's hours left; the hours saved cost double
+                          the assigned person's rate, paid now (once per task)
   tier <task> <tier>      decor (T7) or music (T8): Budget, Standard or Premium, e.g. tier A:T7 Premium
   next                    play the week
   quit                    stop"""
@@ -101,6 +105,8 @@ def parse(line):
         return {"type": cmd, "staff": args[0]}
     if cmd == "buy" and len(args) == 2:
         return {"type": "buy_risk", "wedding": args[0], "risk": args[1]}
+    if cmd == "rush" and len(args) == 1:
+        return {"type": "rush", "task": args[0]}
     if cmd == "tier" and len(args) == 2:
         return {"type": "set_tier", "task": args[0], "tier": args[1]}
     if cmd == "search" and len(args) == 2 and args[1].lower() in onoff:

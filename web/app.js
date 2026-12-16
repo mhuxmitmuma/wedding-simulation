@@ -133,7 +133,7 @@ function drawWeddingCard(w) {
     : w.happiness ? `Happiness ${num(w.happiness.total)} (${esc(w.happiness.label)})`
     : late ? `${late} task${late > 1 ? "s" : ""} late` : w.postponements ? `Postponed ${w.postponements}×` : "";
   const button = w.status === "planned"
-    ? `<button class="small" data-act="extras" data-wedding="${esc(w.id)}">Extras…</button>`
+    ? `<button class="small" data-act="extras" data-wedding="${esc(w.id)}">Risk cover…</button>`
     : w.happiness ? `<button class="small quiet" data-act="card" data-wedding="${esc(w.id)}">Happiness card</button>` : "";
   return `
     <article class="panel wcard ${esc(w.id)}">
@@ -175,8 +175,21 @@ function drawTaskRow(t) {
   if (t.waiting_on.length && !t.done_week) notes.push(`Needs ${t.waiting_on.join(", ")}`);
   if (t.has_options && t.stars != null) notes.push(`Booked ${t.stars} stars for ${money(t.price)}`);
   else if (t.has_options) notes.push("Two options to pick from when finished");
-  if (t.has_tiers) notes.push(t.tier ? `${t.tier} tier${t.price != null ? " for " + money(t.price) : ""}` : "No tier picked yet (Extras)");
+  if (t.has_tiers && t.done_week) notes.push(t.tier ? `${t.tier} tier${t.price != null ? " for " + money(t.price) : ""}` : "No tier picked yet");
+  if (t.rushed) notes.push(`Rushed for ${money(t.rush_spent)}`);
   const open = !t.done_week && t.status !== "closed";
+  const levers = [];
+  if (t.has_tiers && open) {
+    levers.push(`<select class="small" data-act="tier" data-task="${esc(t.key)}" aria-label="Tier for ${esc(t.id)} ${esc(t.name)}"
+      title="Charged when the task finishes. You can switch until then.">
+      ${t.tier ? "" : `<option value="" selected>Pick a tier…</option>`}
+      ${t.tiers.map(r => `<option value="${esc(r.tier)}" ${r.tier === t.tier ? "selected" : ""}>${esc(r.tier)} · ${money(r.price)} · +${r.look_points} look</option>`).join("")}</select>`);
+  }
+  // Rush shows once someone is assigned, since its price is their rate.
+  if (open && t.rush.available) {
+    levers.push(`<button class="small quiet" data-cmd='${attr({ type: "rush", task: t.key })}'
+      title="Halves the hours left. You pay double ${esc(t.assigned)}'s rate for the hours saved, charged now. Once per task.">Rush · −${num(t.rush.hours_cut)} h for ${money(t.rush.cost)}</button>`);
+  }
   let search = "";
   if (t.has_options && open) {
     search = `<button class="small quiet" aria-pressed="${t.keep_searching}" data-cmd='${attr({ type: "search", task: t.key, on: !t.keep_searching })}'
@@ -189,7 +202,7 @@ function drawTaskRow(t) {
   const lateBy = t.status === "late" && !t.done_week ? ` · ${v.week - t.due_week} wk` : "";
   return `<tr>
     <td class="task" data-l="Task"><b>${esc(t.id)} ${esc(t.name)}</b>${t.required ? ` <span class="req">${icon("star")}Required</span>` : ""}
-      ${notes.length ? `<small>${esc(notes.join(" · "))}</small>` : ""}${search}</td>
+      ${notes.length ? `<small>${esc(notes.join(" · "))}</small>` : ""}${search || levers.length ? `<div class="levers">${search}${levers.join("")}</div>` : ""}</td>
     <td data-l="Skill">${skillName(t.skill)}</td>
     <td class="num" data-l="Hours left">${t.done_week ? "—" : num(t.hours_left) + " h"}</td>
     <td class="num" data-l="Due">Week ${t.due_week}</td>
@@ -341,17 +354,10 @@ function drawExtras(w) {
       : `<button class="small" data-cmd='${attr({ type: "buy_risk", wedding: w.id, risk: r.risk })}'>Buy ${esc(r.cover)} · ${money(r.price)}</button>`;
     return `<li><div><b>${esc(r.name)}</b><small class="muted">${esc(what)}</small></div>${action}</li>`;
   }).join("");
-  const tierTasks = w.tasks.filter(t => t.has_tiers);
-  const tiers = tierTasks.map(t => `
-    <h3 style="margin-top:16px">${esc(t.id)} ${esc(t.name)}</h3>
-    ${t.done_week ? `<p class="muted">Finished with the ${esc(t.tier)} tier.</p>` : ""}
-    ${drawTierOptions(t.key, t.tiers, t.tier, !!t.done_week)}`).join("");
   return `${wed(w.id, `${w.id} · Week ${w.wedding_week} · ${w.outdoor ? "outdoor" : "indoor"}`)}
-    <h2 id="dialog-h" style="margin-top:10px">Extras for wedding ${esc(w.id)}</h2>
-    <p>Cover prices go up as the wedding gets closer. Tier prices are charged when the task finishes, and you can switch until then.</p>
-    <h3>Risk cover</h3>
+    <h2 id="dialog-h" style="margin-top:10px">Risk cover for wedding ${esc(w.id)}</h2>
+    <p>Cover prices go up as the wedding gets closer. Decor and music tiers are picked on their task rows.</p>
     <ul class="covers">${covers}</ul>
-    ${tiers}
     <div class="actions"><button class="primary" data-act="close">Done</button></div>`;
 }
 
@@ -478,6 +484,7 @@ function confirmInline(el) {
 
 document.addEventListener("change", e => {
   const el = e.target;
+  if (el.dataset.act === "tier") return void (el.value && send({ type: "set_tier", task: el.dataset.task, tier: el.value }, el));
   if (el.dataset.act !== "assign") return;
   const task = el.dataset.task, was = el.dataset.was, to = el.value;
   if (was && !send({ type: "unqueue", staff: was, task }, el)) return;

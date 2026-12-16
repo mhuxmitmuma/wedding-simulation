@@ -33,6 +33,13 @@ TRAINING_SPEED_GAIN = 0.1       # speed added to every skill per training
 TRAINING_RATE_RAISE = 5         # $/h added to the rate per training
 MAX_TRAININGS = 2               # trainings allowed per person
 
+# --- Rushing a task (crashing) ------------------------------------------------------
+# Rush an assigned task to cut the time it still needs. You pay for the hours it saves, at a
+# premium on the assigned person's rate, charged at once. Each task can be rushed this many times.
+RUSH_TIME_CUT = 0.5             # share of the remaining hours that rushing removes (0.5 = half)
+RUSH_PAY_MULT = 2.0             # the hours saved are paid at this times the assigned person's rate
+RUSHES_PER_TASK = 1             # how many times one task can be rushed
+
 # --- Venue and catering choice (sheet section 3) ---------------------------------
 OPTION_TASKS = ("T3", "T5")     # venue and catering searches: end in a two-option choice
 SEARCH_BONUS_PER_HOUR = 0.025   # stars added per extra search progress-hour
