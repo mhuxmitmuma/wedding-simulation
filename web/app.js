@@ -25,7 +25,7 @@ const EVENT_ICONS = {
   task_done: "check", option_booked: "check", tier_booked: "check", training_done: "check", risk_bought: "check",
   risk_covered: "check", wedding_held: "check", day_started: "rings", day_over: "rings", week_ended: "clock",
   options_ready: "note", tier_needed: "note", wedding_check: "alert", problem: "alert", fix_result: "note",
-  wedding_failed: "late", wedding_postponed: "clock", day_segment: "clock",
+  wedding_failed: "late", wedding_postponed: "clock", day_problem: "alert",
   inquiry_arrived: "note", inquiry_accepted: "check", inquiry_declined: "note",
 };
 const VERDICT = { fits: ["s-ok", "check", "Fits"], tight: ["s-risk", "alert", "Tight"], over: ["s-late", "late", "Over capacity"] };
@@ -35,6 +35,8 @@ let engine = null;
 let v = null;                 // the latest view from the engine
 const ui = {
   filter: "all",              // task table filter
+  tab: "week",                // dashboard tab: week or gantt
+  gfilter: "all",             // Gantt chart filter
   extras: null,               // wedding id whose Extras popup is open
   deferred: false,            // player chose "Decide later" on the pending popup
   cards: [],                  // wedding ids whose happiness card is still to show
@@ -65,7 +67,7 @@ function send(command, from) {
 function newGame() {
   const seed = Math.floor(Math.random() * 100000) + 1;
   v = engine.start(seed).view;
-  Object.assign(ui, { filter: "all", extras: null, deferred: false, cards: [], card: null });
+  Object.assign(ui, { filter: "all", gfilter: "all", extras: null, deferred: false, cards: [], card: null });
   render();
 }
 
@@ -117,6 +119,14 @@ function drawDashboard() {
   banner.innerHTML = `${icon("note")}<span>${v.pending.length === 1 ? "One decision is" : v.pending.length + " decisions are"} waiting before the week can end.</span>
     <button class="small" data-act="answer">Answer now</button>`;
 
+  for (const tab of ["week", "gantt"]) {
+    const on = ui.tab === tab;
+    $("tab-" + tab).setAttribute("aria-selected", on);
+    $("tab-" + tab).tabIndex = on ? 0 : -1;
+    $("p-" + tab).hidden = !on;
+  }
+  if (ui.tab === "gantt") drawGantt();
+
   $("weddings").innerHTML = v.weddings.map(drawWeddingCard).join("");
   drawTasks();
   $("staff").innerHTML = v.staff.map(drawPerson).join("");
@@ -135,7 +145,7 @@ function drawWeddingCard(w) {
     : w.happiness ? `Happiness ${num(w.happiness.total)} (${esc(w.happiness.label)})`
     : late ? `${late} task${late > 1 ? "s" : ""} late` : w.postponements ? `Postponed ${w.postponements}×` : "";
   const button = w.status === "planned"
-    ? `<button class="small" data-act="extras" data-wedding="${esc(w.id)}">Extras…</button>`
+    ? `<button class="small" data-act="extras" data-wedding="${esc(w.id)}">Risk cover…</button>`
     : w.happiness ? `<button class="small quiet" data-act="card" data-wedding="${esc(w.id)}">Happiness card</button>` : "";
   return `
     <article class="panel wcard ${esc(w.id)}">
@@ -149,7 +159,19 @@ function drawWeddingCard(w) {
       <div class="meter" role="img" aria-label="${w.tasks_done} of ${w.tasks_total} tasks done"><i style="width:${w.tasks_done / w.tasks_total * 100}%"></i></div>
       <div class="foot"><span>${w.tasks_done} of ${w.tasks_total} tasks done · profit ${money(w.profit)}</span><span>${note}</span></div>
       <div class="foot" style="margin-top:10px"><span>${w.outdoor ? "Outdoor" : "Indoor"} · ${coverCount(w)}</span>${button}</div>
+      ${w.status === "planned" ? drawReadiness(w) : ""}
     </article>`;
+}
+
+// Day readiness: the planning gaps that could cause problems on the day, while there's time to act.
+function drawReadiness(w) {
+  if (!w.readiness.length) {
+    return `<p class="ready ok">${icon("check")}<span><b>Day readiness:</b> no planning gaps so far. Tasks finished on time at Standard or better never cause problems.</span></p>`;
+  }
+  const rows = w.readiness.map(r => `<li><span><b>${esc(r.task)} ${esc(r.name)}</b> <small class="muted">${esc(r.cause)}${r.finished ? "" : `. Certain problem if still unfinished on the day`}</small></span>
+    <span class="badge ${r.odds >= .5 ? "s-late" : "s-risk"}">${icon("alert")}${pct(r.odds)}</span></li>`).join("");
+  return `<details class="ready"><summary>${icon("alert")}<b>Day readiness:</b> ${w.readiness.length} planning gap${w.readiness.length === 1 ? "" : "s"} could cause problems</summary>
+    <ul class="gaps">${rows}</ul></details>`;
 }
 
 function coverCount(w) {
@@ -177,8 +199,21 @@ function drawTaskRow(t) {
   if (t.waiting_on.length && !t.done_week) notes.push(`Needs ${t.waiting_on.join(", ")}`);
   if (t.has_options && t.stars != null) notes.push(`Booked ${t.stars} stars for ${money(t.price)}`);
   else if (t.has_options) notes.push("Two options to pick from when finished");
-  if (t.has_tiers) notes.push(t.tier ? `${t.tier} tier${t.price != null ? " for " + money(t.price) : ""}` : "No tier picked yet (Extras)");
+  if (t.has_tiers && t.done_week) notes.push(t.tier ? `${t.tier} tier${t.price != null ? " for " + money(t.price) : ""}` : "No tier picked yet");
+  if (t.rushed) notes.push(`Rushed for ${money(t.rush_spent)}`);
   const open = !t.done_week && t.status !== "closed";
+  const levers = [];
+  if (t.has_tiers && open) {
+    levers.push(`<select class="small" data-act="tier" data-task="${esc(t.key)}" aria-label="Tier for ${esc(t.id)} ${esc(t.name)}"
+      title="Charged when the task finishes. You can switch until then.">
+      ${t.tier ? "" : `<option value="" selected>Pick a tier…</option>`}
+      ${t.tiers.map(r => `<option value="${esc(r.tier)}" ${r.tier === t.tier ? "selected" : ""}>${esc(r.tier)} · ${money(r.price)} · +${r.look_points} look</option>`).join("")}</select>`);
+  }
+  // Rush shows once someone is assigned, since its price is their rate.
+  if (open && t.rush.available) {
+    levers.push(`<button class="small quiet" data-cmd='${attr({ type: "rush", task: t.key })}'
+      title="Halves the hours left. You pay double ${esc(t.assigned)}'s rate for the hours saved, charged now. Once per task.">Rush · −${num(t.rush.hours_cut)} h for ${money(t.rush.cost)}</button>`);
+  }
   let search = "";
   if (t.has_options && open) {
     search = `<button class="small quiet" aria-pressed="${t.keep_searching}" data-cmd='${attr({ type: "search", task: t.key, on: !t.keep_searching })}'
@@ -191,7 +226,7 @@ function drawTaskRow(t) {
   const lateBy = t.status === "late" && !t.done_week ? ` · ${v.week - t.due_week} wk` : "";
   return `<tr>
     <td class="task" data-l="Task"><b>${esc(t.id)} ${esc(t.name)}</b>${t.required ? ` <span class="req">${icon("star")}Required</span>` : ""}
-      ${notes.length ? `<small>${esc(notes.join(" · "))}</small>` : ""}${search}</td>
+      ${notes.length ? `<small>${esc(notes.join(" · "))}</small>` : ""}${search || levers.length ? `<div class="levers">${search}${levers.join("")}</div>` : ""}</td>
     <td data-l="Skill">${skillName(t.skill)}</td>
     <td class="num" data-l="Hours left">${t.done_week ? "—" : num(t.hours_left) + " h"}</td>
     <td class="num" data-l="Due">Week ${t.due_week}</td>
@@ -223,6 +258,82 @@ function drawPerson(p) {
         <span style="flex:1"></span>${train}
       </div>
     </div>`;
+}
+
+
+// --- Gantt tab -------------------------------------------------------------------------------
+// Everything here comes ready-made from view.gantt: windows, worked weeks, forecast, slack.
+const weeksWord = n => `${n} week${Math.abs(n) === 1 ? "" : "s"}`;
+
+function drawGantt() {
+  const g = v.gantt;
+  const filters = [["all", "All"], ...g.weddings.map(w => [w.id, `Wedding ${w.id}`])];
+  $("gantt-filters").innerHTML = filters.map(([k, label]) =>
+    `<button class="small quiet" aria-pressed="${ui.gfilter === k}" data-act="gfilter" data-filter="${esc(k)}">${label}</button>`).join("");
+  $("gantt-legend").innerHTML = `
+    <li><span class="key k-window"></span>Planned window</li>
+    <li><span class="key k-actual"></span>Worked</li>
+    <li><span class="key k-forecast"></span>Forecast</li>
+    <li><span class="key k-due" aria-hidden="true">◆</span>Due week</li>
+    <li><svg class="i ring" aria-hidden="true"><use href="#i-rings"/></svg>Wedding day</li>
+    <li><span class="key k-now"></span>This week</li>
+    <li><span class="crit">Critical</span>No spare weeks</li>
+    ${g.staff.map(p => `<li><span class="key sc${p.color % 4}">${esc(p.initial)}</span>${esc(p.name)}</li>`).join("")}`;
+
+  const cols = `--weeks:${g.weeks}`;
+  const head = [`<div class="gh glabel">Task</div>`];
+  for (let n = 1; n <= g.weeks; n++) head.push(`<div class="gh${n === g.now ? " now" : ""}" ${n === g.now ? 'aria-current="true"' : ""}>${n}</div>`);
+  const rows = [];
+  for (const w of g.weddings) {
+    if (ui.gfilter !== "all" && ui.gfilter !== w.id) continue;
+    rows.push(`<div class="ggroup ${esc(w.id)}"><div class="glabel">${wed(w.id)} Wedding ${esc(w.id)} · week ${w.wedding_week}${w.status !== "planned" ? " · " + badge(w.status) : ""}</div>
+      <div class="gtrack">${trackMarks(g, w)}<svg class="i ring" style="grid-column:${w.wedding_week}" aria-label="Wedding ${esc(w.id)} in week ${w.wedding_week}"><use href="#i-rings"/></svg></div></div>`);
+    for (const r of w.rows) rows.push(drawGanttRow(g, w, r));
+  }
+  $("gantt").setAttribute("style", cols);
+  $("gantt").innerHTML = `<div class="ghead">${head.join("")}</div>${rows.join("")}`;
+}
+
+function trackMarks(g, w) {
+  return `<i class="gnow" style="grid-column:${g.now}"></i><i class="gwed" style="grid-column:${w.wedding_week}"></i>`;
+}
+
+function ganttNote(g, r) {
+  if (r.done_week) return r.done_week > r.due_week ? `Done week ${r.done_week}, ${weeksWord(r.done_week - r.due_week)} late` : `Done week ${r.done_week}`;
+  if (r.status === "closed") return "Never finished";
+  if (!r.assigned) return "Not queued";
+  if (r.forecast_finish == null) return "Forecast: won't finish in time";
+  const late = r.forecast_finish - r.due_week;
+  return `Forecast week ${r.forecast_finish}${late > 0 ? `, ${weeksWord(late)} late` : ""}`;
+}
+
+function drawGanttRow(g, w, r) {
+  const staff = Object.fromEntries(g.staff.map(p => [p.name, p]));
+  const block = (b, kind) => {
+    const who = b.staff[0] ? staff[b.staff[0].name] : null;
+    const names = b.staff.map(s => `${s.name} ${num(s.hours)} h`).join(", ");
+    return `<span class="gb ${kind} sc${who ? who.color % 4 : "x"}" style="grid-column:${b.week}" title="${kind === "actual" ? "Worked" : "Forecast"} week ${b.week}: ${esc(names)}">${who ? `<em>${esc(who.initial)}</em>` : ""}</span>`;
+  };
+  const note = ganttNote(g, r);
+  const details = [
+    `${r.id} ${r.name}${r.required ? " (required)" : ""}`,
+    `Due week ${r.due_week}; planned window week ${r.window.start}${r.window.end !== r.window.start ? " to " + r.window.end : ""}`,
+    r.done_week ? null : `${num(r.hours_left)} h left, ${r.assigned ? "assigned to " + r.assigned : "nobody assigned"}`,
+    note,
+    r.slack == null ? null : `Slack: ${r.slack < 0 ? weeksWord(-r.slack) + " short" : weeksWord(r.slack) + " spare"}${r.critical ? " (critical)" : ""}, about ${weeksWord(r.weeks_left)} of work left`,
+    r.depends_on.length ? `Needs ${r.depends_on.join(", ")} first` : null,
+  ].filter(Boolean);
+  const warn = r.forecast_late || (r.done_week && r.done_week > r.due_week) || r.status === "closed";
+  return `<div class="grow${r.critical ? " critical" : ""}${r.done_week ? " done" : ""}" tabindex="0" aria-label="${esc(details.join(". "))}">
+    <div class="glabel"><b>${esc(r.id)} ${esc(r.name)}</b>${r.required ? ` <span class="req">${icon("star")}<span class="sr">Required</span></span>` : ""}${r.critical ? ` <span class="crit">Critical</span>` : ""}
+      <small class="${warn ? "warn" : ""}">${warn ? icon("alert") : ""}${esc(note)}</small></div>
+    <div class="gtrack">${trackMarks(g, w)}
+      <span class="gwin" style="grid-column:${r.window.start} / ${r.window.end + 1}"></span>
+      ${r.actual.map(b => block(b, "actual")).join("")}${r.forecast.map(b => block(b, "forecast")).join("")}
+      <span class="gdue" style="grid-column:${r.due_week}" aria-hidden="true">◆</span>
+    </div>
+    <div class="gtip" aria-hidden="true">${details.map(d => `<div>${esc(d)}</div>`).join("")}</div>
+  </div>`;
 }
 
 // --- Popups ------------------------------------------------------------------------------------
@@ -273,7 +384,7 @@ function drawPending(p) {
   if (p.type === "decide_wedding") {
     return `${waiting}${wed(p.wedding, `${p.wedding} · Week ${w.wedding_week}`)}
       <h2 id="dialog-h" style="margin-top:10px">Wedding ${esc(p.wedding)} is this week, but ${p.missing.length === 1 ? "a task isn't" : p.missing.length + " tasks aren't"} finished</h2>
-      <p>None of them is required, so the wedding can go ahead. Each unfinished task can cause a problem on the day.</p>
+      <p>None of them is required, so the wedding can go ahead. Each unfinished task will cause a problem on the day.</p>
       <ul class="missing">${p.missing.map(m => `<li><span><b>${esc(m.task)} ${esc(m.name)}</b> <span class="muted">· ${num(m.hours_left)} hours left</span></span>${badge("late")}</li>`).join("")}</ul>
       <div class="options">
         <div class="option">
@@ -284,28 +395,31 @@ function drawPending(p) {
         </div>
         <div class="option pick">
           <h3>Go ahead</h3>
-          <ul><li>${p.missing.length} unfinished task${p.missing.length === 1 ? "" : "s"}</li><li>Problems on the day can be fixed for a price</li><li>Late tasks score half points</li></ul>
+          <ul><li>${p.missing.length} unfinished task${p.missing.length === 1 ? "" : "s"}</li><li>Each one causes a problem on the day</li><li>Late tasks score half points</li></ul>
           <button class="primary" data-cmd='${attr({ type: "decide_wedding", wedding: p.wedding, choice: "go_ahead" })}'>Hold the wedding</button>
         </div>
       </div>
       <div class="actions">${later}</div>`;
   }
   if (p.type === "answer_fix") {
-    return `${waiting}${wed(p.wedding, `${p.wedding} · Wedding day, ${p.hour}:00`)}
-      <h2 id="dialog-h" style="margin-top:10px">Problem: ${esc(p.name)}</h2>
-      <p>${esc(p.text)}</p>
-      ${drawDaySoFar(w)}
+    const pen = w.day.penalties;
+    return `${waiting}${wed(p.wedding, `${p.wedding} · Week ${w.wedding_week} · ${w.guests} guests`)}
+      <h2 id="dialog-h" style="margin-top:10px">Wedding ${esc(p.wedding)}'s day</h2>
+      <p>${daySummaryLine(w.day)} Every problem comes from a planning gap, named below.</p>
+      ${drawDayTimeline(w.day)}
+      <h3>Decision ${p.decision_number} of ${p.decisions} · ${p.hour}:00 ${esc(p.name)}</h3>
+      <p>${esc(p.text)} <span class="muted">${esc(p.because)}</span></p>
       <div class="options">
         <div class="option pick">
           <h3>Pay to fix it</h3>
           <div class="price num">${money(p.fix_cost)}</div>
-          <ul><li>${pct(p.fix_chance)} chance it works</li><li>A fixed problem costs 1 happiness point</li></ul>
+          <ul><li>${pct(p.fix_chance)} chance it works</li><li>A fixed problem costs ${pen.fixed} happiness point${pen.fixed === 1 ? "" : "s"}</li></ul>
           <button class="primary" data-cmd='${attr({ type: "answer_fix", wedding: p.wedding, pay: true })}'>Pay ${money(p.fix_cost)}</button>
         </div>
         <div class="option">
           <h3>Let it go</h3>
           <div class="price num">$0</div>
-          <ul><li>An unfixed problem costs 5 happiness points</li></ul>
+          <ul><li>An unfixed problem costs ${pen.unfixed} happiness points</li></ul>
           <button data-cmd='${attr({ type: "answer_fix", wedding: p.wedding, pay: false })}'>Leave it</button>
         </div>
       </div>
@@ -313,6 +427,35 @@ function drawPending(p) {
   }
   if (p.type === "answer_inquiry") return drawInquiry(p, waiting, later);
   return `<h2 id="dialog-h">Unknown decision: ${esc(p.type)}</h2><div class="actions">${later}</div>`;
+}
+
+const OUTCOME = {
+  staff: ["s-risk", "Staff handled"], waiting: ["s-risk", "Your call now"], next: ["s-wait", "Your call next"],
+  fixed: ["s-ok", "Fixed"], fix_failed: ["s-late", "Fix failed"], unfixed: ["s-late", "Left unfixed"],
+};
+
+function daySummaryLine(d) {
+  if (!d.problems) return "The day ran smoothly.";
+  const staff = d.staff_handled ? ` Your staff handled ${d.staff_handled} on site (−${d.penalties.staff} happiness each).` : "";
+  return `${d.problems} problem${d.problems === 1 ? "" : "s"} on the day. ${d.decisions} need${d.decisions === 1 ? "s" : ""} your call.${staff}`;
+}
+
+// The whole day at once: each segment, its problems with their planning cause, and what happened.
+function drawDayTimeline(d) {
+  return `<ol class="timeline day">${d.segments.map(s => {
+    const items = [
+      ...s.covered.map(c => `<li class="note ok">${icon("check")}<span>${esc(c.text)}</span></li>`),
+      ...s.problems.map(p => {
+        const [cls, word] = OUTCOME[p.outcome];
+        const cost = p.paid ? ` for ${money(p.fix_cost)}` : "";
+        return `<li class="note${p.now ? " now" : ""}">${icon("alert")}<span><b>${esc(p.name)}:</b> ${esc(p.text)}
+          <small class="muted">${esc(p.because)}</small></span><span class="badge ${cls}">${word}${cost}</span></li>`;
+      }),
+    ].join("");
+    return `<li><time>${s.hour}:00</time><span style="color:var(--${s.smooth ? "ok" : "risk"}-ink)">${icon(s.smooth ? "check" : "alert")}</span>
+      <span>${esc(s.name)}${items ? `<ul class="notes">${items}</ul>` : ""}</span>
+      <span class="badge ${s.smooth ? "s-ok" : "s-risk"}">${s.smooth ? icon("check") + "OK" : icon("alert") + "Problem"}</span></li>`;
+  }).join("")}</ol>`;
 }
 
 function drawInquiry(p, waiting, later) {
@@ -350,14 +493,6 @@ function drawInquiry(p, waiting, later) {
     <div class="actions">${later}</div>`;
 }
 
-function drawDaySoFar(w) {
-  if (!w.day) return "";
-  const rows = w.day.segments.filter(s => s.state !== "upcoming").map(s => {
-    const notes = [...s.covered.map(c => c.text), ...s.problems.filter(p => p.paid !== null).map(p => `${p.name}: ${p.paid ? (p.fixed ? "fixed" : "fix failed") : "left unfixed"}`)];
-    return `<li><time>${s.hour}:00</time><span>${esc(s.name)}</span><span class="muted">${esc(notes.join(" · "))}</span></li>`;
-  }).join("");
-  return `<ol class="dayline">${rows}</ol>`;
-}
 
 function drawTierOptions(task, tiers, current, locked = false, suggest = false) {
   return `<div class="options tiers">${tiers.map(t => `
@@ -379,17 +514,10 @@ function drawExtras(w) {
       : `<button class="small" data-cmd='${attr({ type: "buy_risk", wedding: w.id, risk: r.risk })}'>Buy ${esc(r.cover)} · ${money(r.price)}</button>`;
     return `<li><div><b>${esc(r.name)}</b><small class="muted">${esc(what)}</small></div>${action}</li>`;
   }).join("");
-  const tierTasks = w.tasks.filter(t => t.has_tiers);
-  const tiers = tierTasks.map(t => `
-    <h3 style="margin-top:16px">${esc(t.id)} ${esc(t.name)}</h3>
-    ${t.done_week ? `<p class="muted">Finished with the ${esc(t.tier)} tier.</p>` : ""}
-    ${drawTierOptions(t.key, t.tiers, t.tier, !!t.done_week)}`).join("");
   return `${wed(w.id, `${w.id} · Week ${w.wedding_week} · ${w.outdoor ? "outdoor" : "indoor"}`)}
-    <h2 id="dialog-h" style="margin-top:10px">Extras for wedding ${esc(w.id)}</h2>
-    <p>Cover prices go up as the wedding gets closer. Tier prices are charged when the task finishes, and you can switch until then.</p>
-    <h3>Risk cover</h3>
+    <h2 id="dialog-h" style="margin-top:10px">Risk cover for wedding ${esc(w.id)}</h2>
+    <p>Cover prices go up as the wedding gets closer. Decor and music tiers are picked on their task rows.</p>
     <ul class="covers">${covers}</ul>
-    ${tiers}
     <div class="actions"><button class="primary" data-act="close">Done</button></div>`;
 }
 
@@ -402,14 +530,7 @@ function drawHappiness(w) {
     ["Look and feel", h.look, max.look, "Decor and music tiers"],
     ["Day ran smoothly", h.day, max.day, "Problems on the day take points off"],
   ];
-  const segs = w.day ? w.day.segments : [];
-  const day = segs.map(s => {
-    const bad = s.problems.some(p => !p.fixed);
-    const notes = [...s.covered.map(c => c.text), ...s.problems.map(p => `${p.name}: ${p.paid ? (p.fixed ? `fixed for ${money(p.fix_cost)}` : `paid ${money(p.fix_cost)}, fix failed`) : "left unfixed"}`)];
-    return `<li><time>${s.hour}:00</time><span style="color:var(--${bad ? "risk" : "ok"}-ink)">${icon(bad ? "alert" : "check")}</span>
-      <span>${esc(s.name)}${notes.length ? `<small class="muted" style="display:block">${esc(notes.join(" · "))}</small>` : ""}</span>
-      <span class="badge ${bad ? "s-risk" : "s-ok"}">${bad ? icon("alert") + "Problem" : icon("check") + "OK"}</span></li>`;
-  }).join("");
+  const day = w.day ? `<p class="muted">${esc(daySummaryLine(w.day))}</p>${drawDayTimeline(w.day)}` : "";
   const back = v.season_over ? "See season results" : `Back to week ${v.week}`;
   $("s-happiness").innerHTML = `
     <div class="page">
@@ -433,7 +554,7 @@ function drawHappiness(w) {
         </section>
         <section class="panel">
           <header><h2>On the day</h2></header>
-          ${day ? `<ol class="timeline">${day}</ol>` : `<p class="muted">The wedding never happened.</p>`}
+          ${day || `<p class="muted">The wedding never happened.</p>`}
         </section>
       </div>
       <section class="panel">
@@ -502,6 +623,8 @@ document.addEventListener("click", e => {
   else if (act === "later") { ui.deferred = true; render(); }
   else if (act === "answer") { ui.deferred = false; render(); }
   else if (act === "filter") { ui.filter = el.dataset.filter; render(); }
+  else if (act === "gfilter") { ui.gfilter = el.dataset.filter; render(); }
+  else if (act === "tab") { ui.tab = el.dataset.tab; render(); $("tab-" + ui.tab).focus(); }
   else if (act === "card") { ui.card = el.dataset.wedding; render(); }
   else if (act === "card-done") { ui.card = null; render(); }
 });
@@ -517,10 +640,19 @@ function confirmInline(el) {
 
 document.addEventListener("change", e => {
   const el = e.target;
+  if (el.dataset.act === "tier") return void (el.value && send({ type: "set_tier", task: el.dataset.task, tier: el.value }, el));
   if (el.dataset.act !== "assign") return;
   const task = el.dataset.task, was = el.dataset.was, to = el.value;
   if (was && !send({ type: "unqueue", staff: was, task }, el)) return;
   if (to && !send({ type: "queue", staff: to, task }, el) && was) send({ type: "queue", staff: was, task });
+});
+
+// Arrow keys move between the two tabs, as a tablist should.
+document.addEventListener("keydown", e => {
+  if (!e.target.matches?.('[role="tab"]') || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  ui.tab = ui.tab === "week" ? "gantt" : "week";
+  render();
+  $("tab-" + ui.tab).focus();
 });
 
 document.addEventListener("keydown", e => {
