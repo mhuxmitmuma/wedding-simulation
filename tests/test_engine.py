@@ -352,3 +352,73 @@ def test_scenario_efforts_are_within_ranges():
         for task in wedding.tasks:
             lo, hi = task.effort_range
             assert lo <= task.effort_left <= hi
+
+
+# --- Midweek starts (SAME_WEEK_START) ---------------------------------------------------
+
+import pytest
+from sim import engine as _engine
+from sim.scenarios import build_state as _build_state
+from sim.engine import work_week as _work_week, queue_task as _queue, find_task as _find
+
+
+def _fresh(effort):
+    state = _build_state(1, inquiries=False)
+    for key, hours in effort.items():
+        _find(state, key)[1].effort_left = hours
+    return state
+
+
+def test_own_finish_unlocks_the_next_task_the_same_week():
+    state = _fresh({"A:T1": 12, "A:T3": 60})
+    _queue(state, "Jo", "A:T1")
+    _queue(state, "Jo", "A:T3")                 # waits on T1
+    _work_week(state)
+    t1, t3 = _find(state, "A:T1")[1], _find(state, "A:T3")[1]
+    assert t1.done_week == 1
+    assert t3.work[1] == {"Jo": 28}             # the 28 hours left after the brief
+    assert t3.effort_left == 32
+
+
+def test_someone_elses_finish_unlocks_from_that_hour():
+    state = _fresh({"A:T1": 15, "A:T3": 30, "A:T5": 100})
+    _queue(state, "Sam", "A:T1")                # 15 / 1.5 = 10 hours
+    _queue(state, "Pat", "A:T3")                # waits on T1: starts at hour 10
+    _queue(state, "Jo", "A:T5")                 # waits on T3: 30 / 1.2 = 25 hours, ends hour 35
+    _work_week(state)
+    assert _find(state, "A:T3")[1].work[1] == {"Pat": 25}
+    assert _find(state, "A:T5")[1].work[1] == {"Jo": 5}
+
+
+def test_idle_hours_waiting_for_a_task_are_unpaid():
+    state = _fresh({"A:T1": 15, "A:T3": 30, "A:T5": 100})
+    _queue(state, "Sam", "A:T1")
+    _queue(state, "Pat", "A:T3")
+    _queue(state, "Jo", "A:T5")
+    spent = state.weddings[0].spent
+    _work_week(state)
+    assert state.weddings[0].spent - spent == pytest.approx(10 * 60 + 25 * 45 + 5 * 30)
+
+
+def test_higher_task_in_queue_takes_over_when_it_unlocks():
+    state = _fresh({"A:T1": 15, "A:T3": 30, "A:T4": 100})
+    _queue(state, "Sam", "A:T1")                # done at hour 10
+    _queue(state, "Jo", "A:T3")                 # top of Jo's queue, waits on T1
+    _queue(state, "Jo", "B:T1")                 # ready now: Jo works it until T3 unlocks
+    b_t1 = _find(state, "B:T1")[1]
+    before = b_t1.effort_left
+    _work_week(state)
+    assert b_t1.work[1] == {"Jo": 10}
+    assert b_t1.effort_left == before - 10      # keeps its progress
+    t3 = _find(state, "A:T3")[1]
+    assert t3.done_week == 1 and t3.work[1] == {"Jo": 30}
+
+
+def test_old_rule_when_switched_off(monkeypatch):
+    monkeypatch.setattr(_engine, "SAME_WEEK_START", False)
+    state = _fresh({"A:T1": 12, "A:T3": 60})
+    _queue(state, "Jo", "A:T1")
+    _queue(state, "Jo", "A:T3")
+    _work_week(state)
+    assert _find(state, "A:T1")[1].done_week == 1
+    assert 1 not in _find(state, "A:T3")[1].work

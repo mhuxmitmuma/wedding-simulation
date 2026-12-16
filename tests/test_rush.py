@@ -67,8 +67,8 @@ def test_rushed_task_finishes_sooner():
     def weeks_to_finish(rush):
         state = new_game(6)              # seed 6: the venue search needs 60 hours, so Jo takes 2 weeks
         apply(state, {"type": "queue", "staff": "Jo", "task": "A:T1"})
-        apply(state, {"type": "queue", "staff": "Jo", "task": "A:T3"})
         apply(state, {"type": "end_week"})
+        apply(state, {"type": "queue", "staff": "Jo", "task": "A:T3"})
         if rush:
             assert apply(state, {"type": "rush", "task": "A:T3"})["ok"]
         while find_task(state, "A:T3")[1].done_week is None:

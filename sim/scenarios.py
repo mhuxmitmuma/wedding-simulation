@@ -14,6 +14,8 @@ SEASON_WEEKS = 12               # weeks in the season (one turn each)
 
 # --- Staff and weekly work -----------------------------------------------------
 BASE_HOURS = 40                 # normal hours per person per week
+SAME_WEEK_START = True          # True: a task can start the moment its last dependency finishes,
+                                # midweek, using the hours left that week. False: it waits for next week.
 UNSKILLED_SPEED = 0.5           # speed on a task whose skill a person doesn't have
 SKILLS = ["planning", "venue", "catering", "design", "entertainment"]
 
@@ -241,8 +243,9 @@ def build_wedding(seed, wedding_id, week, guests, fee, outdoor):
 
 def min_weeks_needed(staff):
     """Fewest weeks of work (counting the week the work starts) to finish every task of a
-    wedding, if the fastest person takes each task at its most effort. A task can't start
-    until the week after the tasks it depends on finish."""
+    wedding, if the fastest person takes each task at its most effort. Counted as if a task
+    can't start until the week after the tasks it depends on finish, even with
+    SAME_WEEK_START on, so offers keep the notice they had before."""
     speed = max(max(s.skills.values()) for s in staff.values())
     per_week = speed * BASE_HOURS
     finish = {}
