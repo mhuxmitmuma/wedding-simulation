@@ -150,7 +150,7 @@ function drawWeddingCard(w) {
     : w.happiness ? `Happiness ${num(w.happiness.total)} (${esc(w.happiness.label)})`
     : late ? `${late} task${late > 1 ? "s" : ""} late` : w.postponements ? `Postponed ${w.postponements}×` : "";
   const button = w.status === "planned"
-    ? `<button class="small" data-act="extras" data-wedding="${esc(w.id)}">Risk cover…</button>`
+    ? `<button class="small" data-act="extras" data-wedding="${esc(w.id)}">Risk management…</button>`
     : w.happiness ? `<button class="small quiet" data-act="card" data-wedding="${esc(w.id)}">Happiness card</button>` : "";
   return `
     <article class="panel wcard ${esc(w.id)}">
@@ -181,7 +181,7 @@ function drawReadiness(w) {
 
 function coverCount(w) {
   const n = w.risks.filter(r => r.bought).length;
-  return n === 0 ? "No covers bought" : n === 1 ? "1 cover bought" : `${n} covers bought`;
+  return n === 0 ? "No backup plans yet" : n === 1 ? "1 backup plan" : `${n} backup plans`;
 }
 
 function drawTasks() {
@@ -521,14 +521,14 @@ function drawExtras(w) {
   const covers = w.risks.map(r => {
     const what = r.odds == null
       ? `Fixing task problems on the day costs ${pct(v.rules.vendor_fix_mult)} of the usual price.`
-      : `${pct(r.odds)} chance at ${r.hour}:00. Without cover, fixing costs ${money(r.fix_cost)} and works ${pct(r.fix_chance)} of the time.`;
+      : `${pct(r.odds)} chance at ${r.hour}:00. Without a backup plan, fixing costs ${money(r.fix_cost)} and works ${pct(r.fix_chance)} of the time.`;
     const action = r.bought ? badge("done").replace("Done", "Bought")
       : `<button class="small" data-cmd='${attr({ type: "buy_risk", wedding: w.id, risk: r.risk })}'>Buy ${esc(r.cover)} · ${money(r.price)}</button>`;
     return `<li><div><b>${esc(r.name)}</b><small class="muted">${esc(what)}</small></div>${action}</li>`;
   }).join("");
   return `${wed(w.id, `${w.id} · Week ${w.wedding_week} · ${w.outdoor ? "outdoor" : "indoor"}`)}
-    <h2 id="dialog-h" style="margin-top:10px">Risk cover for wedding ${esc(w.id)}</h2>
-    <p>Cover prices go up as the wedding gets closer. Decor and music tiers are picked on their task rows.</p>
+    <h2 id="dialog-h" style="margin-top:10px">Risk management for wedding ${esc(w.id)}</h2>
+    <p>Backup plans cost more as the wedding gets closer. Decor and music tiers are picked on their task rows.</p>
     <ul class="covers">${covers}</ul>
     <div class="actions"><button class="primary" data-act="close">Done</button></div>`;
 }

@@ -119,7 +119,7 @@ COMMANDS = {
     "rush":     (("task",), "Rush a queued task: halve its hours left, paying double the assigned "
                  "person's rate for the hours saved.",
                  lambda s, c: engine.rush_task(s, _task(c))),
-    "buy_risk": (("wedding", "risk"), "Buy cover: rain, dj, officiant or vendors (backup vendor list).",
+    "buy_risk": (("wedding", "risk"), "Buy a backup plan: rain, dj, officiant or vendors (backup vendor list).",
                  _buy),
     "set_tier": (("task", "tier"), "Decor or music: Budget, Standard or Premium. Also answers a "
                  "tier prompt.", _tier),
