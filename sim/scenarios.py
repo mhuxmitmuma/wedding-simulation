@@ -149,28 +149,29 @@ HAPPINESS_LABELS = [            # lowest score for each label, highest first
 
 # --- Tasks -----------------------------------------------------------------------
 # id, name, skill, effort range, depends on, lead weeks, required
+# Effort ranges were raised 1.5x in the Dec 2026 rebalance so tasks stretch staff past one week.
 # Required tasks must be finished by the wedding or it fails. Lead = due this many weeks
 # before the planned wedding week.
 TASKS = [
-    ("T1", "Client brief", "planning", (6, 10), [], 5, True),
-    ("T2", "Guest list", "planning", (4, 8), ["T1"], 4, False),
-    ("T3", "Venue search and booking", "venue", (20, 40), ["T1"], 4, True),
-    ("T4", "Officiant and license", "planning", (4, 8), ["T1"], 2, True),
-    ("T5", "Catering and tasting", "catering", (15, 30), ["T3"], 3, True),
-    ("T6", "Invitations", "design", (8, 16), ["T2", "T3"], 3, False),
-    ("T7", "Decor and florals", "design", (10, 20), ["T3"], 2, False),
-    ("T8", "Music and entertainment", "entertainment", (6, 12), ["T3"], 2, False),
-    ("T9", "Photographer", "entertainment", (4, 8), ["T3"], 2, False),
-    ("T10", "Final headcount", "catering", (3, 6), ["T5", "T6"], 1, False),
-    ("T11", "Day-of run sheet", "planning", (8, 14), ["T7", "T8", "T9", "T10"], 1, False),
-    ("T12", "Final confirmations", "planning", (4, 8), ["T4", "T11"], 0, False),
+    ("T1", "Client brief", "planning", (9, 15), [], 5, True),
+    ("T2", "Guest list", "planning", (6, 12), ["T1"], 4, False),
+    ("T3", "Venue search and booking", "venue", (30, 60), ["T1"], 4, True),
+    ("T4", "Officiant and license", "planning", (6, 12), ["T1"], 2, True),
+    ("T5", "Catering and tasting", "catering", (22, 45), ["T3"], 3, True),
+    ("T6", "Invitations", "design", (12, 24), ["T2", "T3"], 3, False),
+    ("T7", "Decor and florals", "design", (15, 30), ["T3"], 2, False),
+    ("T8", "Music and entertainment", "entertainment", (9, 18), ["T3"], 2, False),
+    ("T9", "Photographer", "entertainment", (6, 12), ["T3"], 2, False),
+    ("T10", "Final headcount", "catering", (4, 9), ["T5", "T6"], 1, False),
+    ("T11", "Day-of run sheet", "planning", (12, 21), ["T7", "T8", "T9", "T10"], 1, False),
+    ("T12", "Final confirmations", "planning", (6, 12), ["T4", "T11"], 0, False),
 ]
 
 # --- Weddings ---------------------------------------------------------------------
 # id, wedding week, guests, fee, outdoor (rain only hits outdoor weddings)
 WEDDINGS = [
-    ("A", 6, 80, 24_000, True),
-    ("B", 9, 150, 36_000, False),
+    ("A", 6, 80, 27_000, True),
+    ("B", 7, 150, 38_500, False),
 ]
 
 
