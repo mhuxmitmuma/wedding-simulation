@@ -8,9 +8,10 @@ from sim.scenarios import (
     OPTION_STAR_GAP, NICE_STAR_RANGE, CHEAP_STAR_RANGE, PRICE_SWING, RUSH_PER_WEEK_LATE, RUSH_MAX,
     PRICE_PER_GUEST, SEASON_WEEKS,
     POSTPONE_FEE_SHARE, MAX_POSTPONEMENTS, FAILED_FEE_SHARE, POSTPONE_HAPPINESS,
-    SEGMENTS, PROBLEM_TEXT, EARLY_WEEKS, PROBLEM_CHANCE_EARLY, PROBLEM_CHANCE_ON_TIME,
-    PROBLEM_CHANCE_PER_WEEK_LATE, PROBLEM_CHANCE_LATE_CAP, PROBLEM_CHANCE_UNFINISHED,
-    RUN_SHEET_TASK, RUN_SHEET_PENALTY, FIX_COST_MIN, FIX_COST_SHARE,
+    SEGMENTS, PROBLEM_TEXT, PROBLEM_CHANCE_UNFINISHED, PROBLEM_CHANCE_LATE_1_WEEK,
+    PROBLEM_CHANCE_LATE_2_WEEKS, PROBLEM_CHANCE_BUDGET_TIER, BUDGET_TIER,
+    RUN_SHEET_TASK, RUN_SHEET_PENALTY, MAX_RANDOM_EVENTS, MAX_FIX_PROMPTS,
+    STAFF_HANDLED_PENALTY, PROMPT_ORDER, FIX_COST_MIN, FIX_COST_SHARE,
     FIX_SUCCESS_FINISHED, FIX_SUCCESS_UNFINISHED,
     REQUIRED_ON_TIME_POINTS, OPTIONAL_ON_TIME_POINTS, LATE_POINTS_SHARE,
     QUALITY_POINTS_PER_STAR, LOOK_POINTS,
@@ -217,20 +218,41 @@ def find_task_by_id(wedding, task_id):
 def is_late(task, wedding):
     return task.done_week is not None and task.done_week > due_week(task, wedding)
 
-def problem_chance(task, wedding):
-    """Odds that a linked task causes a problem, before the run sheet penalty."""
+def late_chance(weeks_late):
+    return PROBLEM_CHANCE_LATE_1_WEEK if weeks_late == 1 else PROBLEM_CHANCE_LATE_2_WEEKS
+
+def weeks_text(n):
+    return f"{n} week{'s' if n != 1 else ''}"
+
+def task_gaps(task, wedding, week=None):
+    """The planning gaps of one task: a list of (kind, odds, cause). On the day (week None) an
+    unfinished task is a certain problem. While planning (week = this week), an unfinished task
+    already past its due week shows as late so far. A task finished on time at Standard or
+    better has no gaps and never causes a problem."""
+    name = TASK_NAMES.get(task.id, task.id)
+    due = due_week(task, wedding)
+    gaps = []
     if task.done_week is None:
-        return PROBLEM_CHANCE_UNFINISHED
-    weeks_early = due_week(task, wedding) - task.done_week
-    if weeks_early >= EARLY_WEEKS:
-        return PROBLEM_CHANCE_EARLY
-    if weeks_early >= 0:
-        return PROBLEM_CHANCE_ON_TIME
-    return min(PROBLEM_CHANCE_LATE_CAP,
-               PROBLEM_CHANCE_ON_TIME + PROBLEM_CHANCE_PER_WEEK_LATE * -weeks_early)
+        if week is None:
+            gaps.append(("unfinished", PROBLEM_CHANCE_UNFINISHED, f"{name} was never finished"))
+        elif week > due:
+            late = week - due
+            gaps.append(("late", late_chance(late),
+                         f"{name} is {weeks_text(late)} past due and not finished"))
+    elif task.done_week > due:
+        late = task.done_week - due
+        gaps.append(("late", late_chance(late), f"{name} finished {weeks_text(late)} late"))
+    if task.has_tiers and task.tier == BUDGET_TIER and (task.done_week is not None or week is not None):
+        gaps.append(("budget", PROBLEM_CHANCE_BUDGET_TIER, f"{name} was booked at the {BUDGET_TIER} tier"))
+    return gaps
+
+def problem_chance(task, wedding):
+    """Odds that a linked task causes a problem on the day, before the run sheet penalty:
+    the biggest of its gaps, or 0 with no gap."""
+    return max((odds for _kind, odds, _cause in task_gaps(task, wedding)), default=0.0)
 
 def run_sheet_trouble(wedding):
-    """True if the run sheet is late or never finished: every other segment gets riskier."""
+    """True if the run sheet is late or never finished: every other gap gets riskier."""
     sheet = find_task_by_id(wedding, RUN_SHEET_TASK)
     return sheet is not None and (sheet.done_week is None or is_late(sheet, wedding))
 
@@ -242,10 +264,17 @@ def fix_cost(task, wedding=None):
         cost *= BACKUP_VENDOR_FIX_MULT
     return round(cost)
 
+def gap_problem(task, wedding, gaps, segment, hour):
+    """A Problem for a task, kind and cause taken from its biggest gap."""
+    kind, _odds, _cause = max(gaps, key=lambda g: g[1])
+    never = kind == "unfinished"
+    return Problem(task_id=task.id, segment=segment, hour=hour, fix_cost=fix_cost(task, wedding),
+                   fix_chance=FIX_SUCCESS_UNFINISHED if never else FIX_SUCCESS_FINISHED,
+                   unfinished=never, kind=kind, cause=" and ".join(c for _k, _o, c in gaps))
+
 def roll_problems(state, wedding):
-    """Roll every linked task once, segment by segment, from the wedding's own day generator.
-    Rolling them all up front means the player's fix answers never shift a later roll."""
-    rng = rng_for(state.seed, wedding.id, "day")
+    """Roll each linked task that has a planning gap once, each from its own generator, so one
+    roll never shifts another. Tasks with no gap never roll. Returns Problems."""
     penalty = RUN_SHEET_PENALTY if run_sheet_trouble(wedding) else 0
     problems = []
     for index, (hour, _name, linked) in enumerate(SEGMENTS):
@@ -253,15 +282,14 @@ def roll_problems(state, wedding):
             task = find_task_by_id(wedding, task_id)
             if task is None:
                 continue
-            chance = problem_chance(task, wedding)
+            gaps = task_gaps(task, wedding)
+            if not gaps:
+                continue
+            chance = max(odds for _k, odds, _c in gaps)
             if task_id != RUN_SHEET_TASK:
                 chance += penalty
-            if rng.random() < min(1.0, chance):
-                never = task.done_week is None
-                problems.append(Problem(
-                    task_id=task_id, segment=index, hour=hour, fix_cost=fix_cost(task, wedding),
-                    fix_chance=FIX_SUCCESS_UNFINISHED if never else FIX_SUCCESS_FINISHED,
-                    unfinished=never))
+            if rng_for(state.seed, wedding.id, f"day:{task_id}").random() < min(1.0, chance):
+                problems.append(gap_problem(task, wedding, gaps, index, hour))
     return problems
 
 def risk_segment(hour):
@@ -274,27 +302,47 @@ def risks_offered(wedding):
 
 def roll_risks(state, wedding):
     """Roll each day-of risk once, each from its own generator, so buying one cover never
-    shifts another roll. Returns (uncovered hits, covered hits) as Problems."""
-    hits, covered = [], []
-    for rid in risks_offered(wedding):
+    shifts another roll. Only the earliest MAX_RANDOM_EVENTS hits happen (covered or not, so
+    buying a cover never lets a different event through). Returns (uncovered, covered) Problems."""
+    hits = []
+    for order, rid in enumerate(risks_offered(wedding)):
         risk = RISKS[rid]
-        if rng_for(state.seed, wedding.id, f"risk:{rid}").random() >= risk["odds"]:
-            continue
+        if rng_for(state.seed, wedding.id, f"risk:{rid}").random() < risk["odds"]:
+            hits.append((risk["hour"], order, rid))
+    uncovered, covered = [], []
+    for _hour, _order, rid in sorted(hits)[:MAX_RANDOM_EVENTS]:
+        risk = RISKS[rid]
+        covered_now = rid in wedding.risks_bought
         problem = Problem(task_id=None, risk_id=rid, segment=risk_segment(risk["hour"]),
                           hour=risk["hour"], fix_cost=risk["fix_cost"],
-                          fix_chance=risk["fix_chance"], unfinished=False)
-        (covered if rid in wedding.risks_bought else hits).append(problem)
-    return hits, covered
+                          fix_chance=risk["fix_chance"], unfinished=False, kind="risk",
+                          cause=f"no {risk['cover'].lower()} was bought")
+        (covered if covered_now else uncovered).append(problem)
+    return uncovered, covered
+
+def pick_prompts(problems):
+    """Mark the MAX_FIX_PROMPTS most damaging problems as pay-or-leave decisions; staff handle
+    the rest on site. Most damaging = earliest in PROMPT_ORDER, then the dearer fix."""
+    ranked = sorted(problems, key=lambda p: (PROMPT_ORDER.index(p.kind), -p.fix_cost, p.segment))
+    for rank, problem in enumerate(ranked):
+        problem.prompt = rank < MAX_FIX_PROMPTS
 
 def start_day(state, wedding):
-    """The wedding goes ahead: close its tasks, roll the day's task problems and risks, and
-    play until the first fix prompt (or the end). Returns log lines. Within a segment, task
-    problems come before risks."""
+    """The wedding goes ahead: close its tasks, roll the day's problems and its one random
+    event, and pick which problems need a decision. The whole day is known at once; it waits
+    on the decisions (earliest first) and is over once they are answered. Returns log lines."""
     close_wedding(state, wedding, "held")
     hits, covered = roll_risks(state, wedding)
     problems = sorted(roll_problems(state, wedding) + hits, key=lambda p: p.segment)
+    pick_prompts(problems)
     wedding.day = Day(problems=problems, covered=covered)
-    return play_day(state, wedding)
+    lines = [f"Wedding {wedding.id}'s day:"]
+    for hit in covered:
+        lines.append("  " + RISKS[hit.risk_id]["covered_text"].format(hour=hit.hour))
+    for p in problems:
+        lines.append(f"  {p.hour}:00 {problem_title(p)}: {describe_problem(p)} "
+                     f"({cause_text(p)})" + ("" if p.prompt else " Your staff handled it."))
+    return lines + play_day(state, wedding)
 
 def describe_problem(problem):
     if problem.risk_id:
@@ -302,37 +350,33 @@ def describe_problem(problem):
     done_text, never_text = PROBLEM_TEXT.get(problem.task_id, ("Something went wrong.",) * 2)
     return never_text if problem.unfinished else done_text
 
+def cause_text(problem):
+    """Why it happened, as a short clause: 'because Decor and florals finished 2 weeks late',
+    or for a random event 'bad luck, and no tent was bought'."""
+    if problem.risk_id:
+        return f"bad luck, and {problem.cause}"
+    return f"because {problem.cause}" if problem.cause else ""
+
 def problem_title(problem):
     if problem.risk_id:
         return RISKS[problem.risk_id]["name"]
     return f"{problem.task_id} {TASK_NAMES[problem.task_id]}"
 
 def play_day(state, wedding):
-    """Play segments in order. At the next unanswered problem, stop and wait in
-    state.pending_fixes (answer with answer_fix). Returns log lines."""
+    """Wait on the next unanswered decision (earliest first) in state.pending_fixes, or end
+    the day once every decision is answered. Returns log lines."""
     day = wedding.day
-    events = []
-    while day.segment < len(SEGMENTS):
-        hour, name, _linked = SEGMENTS[day.segment]
-        if not day.announced:
-            events.append(f"{hour}:00 {name}")
-            for hit in day.covered:
-                if hit.segment == day.segment:
-                    events.append("  " + RISKS[hit.risk_id]["covered_text"].format(hour=hit.hour))
-            day.announced = True
-        problem = next((p for p in day.problems
-                        if p.segment == day.segment and p.paid is None), None)
-        if problem:
-            day.pending = problem
-            state.pending_fixes.append(wedding.id)
-            events.append(f"  Problem with {problem_title(problem)}: {describe_problem(problem)}")
-            return events
-        day.segment += 1
-        day.announced = False
+    problem = next((p for p in day.problems if p.prompt and p.paid is None), None)
+    if problem:
+        day.pending = problem
+        day.segment = problem.segment
+        state.pending_fixes.append(wedding.id)
+        return [f"  Decision: {problem_title(problem)} at {problem.hour}:00. Pay "
+                f"${problem.fix_cost:,.0f} to fix it?"]
+    day.segment = len(SEGMENTS)
     day.done = True
     score = happiness(wedding)
-    events.append(f"Wedding {wedding.id} is over. Happiness {score['total']:g} ({score['label']}).")
-    return events
+    return [f"Wedding {wedding.id} is over. Happiness {score['total']:g} ({score['label']})."]
 
 def answer_fix(state, wedding_id, pay):
     """Answer the waiting fix prompt. Paying charges the fix cost whether or not it works.
@@ -353,6 +397,34 @@ def answer_fix(state, wedding_id, pay):
     else:
         line = "  Left unfixed."
     return [line] + play_day(state, wedding)
+
+def day_readiness(state, wedding):
+    """Before the day: every linked task with a planning gap right now, with its odds of
+    causing a problem (run sheet penalty included). Unfinished tasks not yet due aren't
+    listed; they become gaps only once they slip. Returns dicts for the screens."""
+    penalty = RUN_SHEET_PENALTY if run_sheet_trouble_now(state, wedding) else 0
+    rows = []
+    for hour, segment, linked in SEGMENTS:
+        for task_id in linked:
+            task = find_task_by_id(wedding, task_id)
+            if task is None:
+                continue
+            gaps = task_gaps(task, wedding, week=state.week)
+            if not gaps:
+                continue
+            odds = max(o for _k, o, _c in gaps) + (penalty if task_id != RUN_SHEET_TASK else 0)
+            rows.append(dict(task=task_id, name=TASK_NAMES.get(task_id, task_id), hour=hour,
+                             segment=segment, kinds=[k for k, _o, _c in gaps],
+                             cause=" and ".join(c for _k, _o, c in gaps),
+                             odds=min(1.0, odds), finished=task.done_week is not None,
+                             if_unfinished=PROBLEM_CHANCE_UNFINISHED))
+    return rows
+
+def run_sheet_trouble_now(state, wedding):
+    """While planning: the run sheet finished late, or is unfinished and past due."""
+    sheet = find_task_by_id(wedding, RUN_SHEET_TASK)
+    return sheet is not None and any(kind == "late" for kind, _o, _c
+                                     in task_gaps(sheet, wedding, week=state.week))
 
 # --- Happiness -------------------------------------------------------------------------
 
@@ -384,11 +456,12 @@ def happiness(wedding):
     look = sum(LOOK_POINTS.get(t.tier, 0) for t in wedding.tasks
                if t.has_tiers and t.done_week is not None)
     problems = wedding.day.problems if wedding.day else []
-    answered = [p for p in problems if p.paid is not None]
+    answered = [p for p in problems if p.prompt and p.paid is not None]
     fixed = sum(1 for p in answered if p.fixed)
     unfixed = len(answered) - fixed
+    handled = sum(1 for p in problems if not p.prompt)
     day = max(0, DAY_POINTS_START - UNFIXED_PROBLEM_PENALTY * unfixed
-              - FIXED_PROBLEM_PENALTY * fixed)
+              - FIXED_PROBLEM_PENALTY * fixed - STAFF_HANDLED_PENALTY * handled)
     postponed = POSTPONE_HAPPINESS * wedding.postponements
     total = clamp(on_time + quality + look + day + postponed, HAPPINESS_MIN, HAPPINESS_MAX)
     return dict(on_time=on_time, quality=quality, look=look, day=day, postponed=postponed,
