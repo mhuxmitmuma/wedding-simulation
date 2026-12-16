@@ -1,0 +1,502 @@
+// The game screen. Every click becomes one command for the Python engine (see engine.js);
+// the engine answers with a ready-to-show view, which this file draws. No game math here.
+import { loadEngine } from "./engine.js";
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const money = n => (n < 0 ? "−$" : "$") + Math.round(Math.abs(n)).toLocaleString("en-US");
+const pct = x => `${Math.round(x * 100)}%`;
+const num = n => (Math.round(n * 10) / 10).toLocaleString("en-US");
+const icon = id => `<svg class="i" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const attr = obj => esc(JSON.stringify(obj));
+
+const STATUS = {
+  done: ["s-done", "check", "Done"], ok: ["s-ok", "clock", "On track"], risk: ["s-risk", "alert", "At risk"],
+  late: ["s-late", "late", "Late"], wait: ["s-wait", "lock", "Waiting"], closed: ["s-late", "late", "Never finished"],
+  held: ["s-done", "check", "Held"], failed: ["s-late", "late", "Failed"],
+};
+const badge = (s, extra = "") => { const [c, i, w] = STATUS[s] || STATUS.wait; return `<span class="badge ${c}">${icon(i)}${w}${extra}</span>`; };
+const stars = v => { let h = ""; for (let k = 1; k <= 5; k++) h += icon(v >= k ? "star" : v >= k - .5 ? "star-h" : "star-o"); return `<span class="stars" aria-label="${v} stars">${h}<b>${v}</b></span>`; };
+const wed = (id, text = id) => `<span class="wed ${esc(id)}">${esc(text)}</span>`;
+const SKILLS = { planning: "Planning", venue: "Venue", catering: "Catering", design: "Design", entertainment: "Entertainment" };
+const skillName = s => SKILLS[s] || s.charAt(0).toUpperCase() + s.slice(1);
+
+const EVENT_ICONS = {
+  task_done: "check", option_booked: "check", tier_booked: "check", training_done: "check", risk_bought: "check",
+  risk_covered: "check", wedding_held: "check", day_started: "rings", day_over: "rings", week_ended: "clock",
+  options_ready: "note", tier_needed: "note", wedding_check: "alert", problem: "alert", fix_result: "note",
+  wedding_failed: "late", wedding_postponed: "clock", day_segment: "clock",
+};
+
+// --- State of the screen (not of the game) ---------------------------------------------
+let engine = null;
+let v = null;                 // the latest view from the engine
+const ui = {
+  filter: "all",              // task table filter
+  extras: null,               // wedding id whose Extras popup is open
+  deferred: false,            // player chose "Decide later" on the pending popup
+  cards: [],                  // wedding ids whose happiness card is still to show
+  card: null,                 // wedding id on screen now
+};
+
+// --- Talking to the engine ---------------------------------------------------------------
+function send(command, from) {
+  let result;
+  try {
+    result = engine.send(command);
+  } catch (err) {
+    console.error(err);
+    showError(from, "The game engine hit a bug. The details are in the browser console.");
+    return false;
+  }
+  if (!result.ok) {
+    showError(from, result.error);
+    return false;
+  }
+  v = result.view;
+  for (const e of result.events) if (e.type === "day_over") ui.cards.push(e.wedding);
+  if (command.type === "end_week") ui.deferred = false;
+  render();
+  return true;
+}
+
+function newGame() {
+  const seed = Math.floor(Math.random() * 100000) + 1;
+  v = engine.start(seed).view;
+  Object.assign(ui, { filter: "all", extras: null, deferred: false, cards: [], card: null });
+  render();
+}
+
+function showError(from, text) {
+  document.querySelectorAll(".err").forEach(e => e.remove());
+  const near = from?.closest?.(".dialog, .panel, .top, .page") || $("s-dashboard");
+  const p = document.createElement("p");
+  p.className = "err";
+  p.setAttribute("role", "alert");
+  p.innerHTML = `${icon("alert")}<span>${esc(text)}</span>`;
+  near.append(p);
+}
+
+// --- Drawing ---------------------------------------------------------------------------------
+function render() {
+  document.querySelectorAll(".err").forEach(e => e.remove());
+  if (!ui.card && ui.cards.length && !v.pending.length) ui.card = ui.cards.shift();
+  const screen = ui.card ? "happiness" : v.season_over && !v.pending.length ? "season" : "dashboard";
+  for (const s of document.querySelectorAll(".screen")) s.hidden = s.id !== "s-" + screen;
+  if (screen === "dashboard") drawDashboard();
+  if (screen === "happiness") drawHappiness(v.weddings.find(w => w.id === ui.card));
+  if (screen === "season") drawSeason();
+  drawDialog(screen);
+}
+
+function drawDashboard() {
+  $("week-title").textContent = v.season_over ? "Season over" : `Week ${v.week} of ${v.season_weeks}`;
+  $("season-note").textContent = `Season seed ${v.seed}`;
+  $("weekbar").innerHTML = v.weeks.map(w => {
+    const cls = [w.past ? "past" : "", w.now ? "now" : "", ...w.weddings.map(id => "w" + id.toLowerCase())].join(" ");
+    const label = `Week ${w.week}${w.weddings.length ? ", wedding " + w.weddings.join(" and ") : ""}`;
+    return `<i class="${cls}" title="${label}"></i>`;
+  }).join("");
+  $("weekbar").setAttribute("aria-label", `Season weeks: week ${v.week} now, ` +
+    v.weddings.map(w => `wedding ${w.id} in week ${w.wedding_week}`).join(", "));
+  const t = v.totals;
+  $("stats").innerHTML = `
+    <div class="stat"><b class="num">${money(t.spent)}</b><span>Spent so far</span></div>
+    <div class="stat"><b class="num">${money(t.fees)}</b><span>Fees booked</span></div>
+    <div class="stat"><b class="num">${money(t.profit)}</b><span>Profit if nothing else is spent</span></div>
+    <div class="stat"><b class="num">${t.weddings_held} of ${t.weddings_total}</b><span>Weddings held</span></div>`;
+
+  const end = $("end-week");
+  end.textContent = `End week ${v.week}`;
+  end.disabled = !v.can_end_week;
+
+  const banner = $("banner");
+  banner.hidden = !(v.pending.length && ui.deferred);
+  banner.innerHTML = `${icon("note")}<span>${v.pending.length === 1 ? "One decision is" : v.pending.length + " decisions are"} waiting before the week can end.</span>
+    <button class="small" data-act="answer">Answer now</button>`;
+
+  $("weddings").innerHTML = v.weddings.map(drawWeddingCard).join("");
+  drawTasks();
+  $("staff").innerHTML = v.staff.map(drawPerson).join("");
+  $("log-h").textContent = v.week > 1 ? `Week ${v.week - 1}` : "Last week";
+  $("log").innerHTML = v.last_week.filter(e => e.type !== "week_ended").map(e => `<li>${icon(EVENT_ICONS[e.type] || "note")}
+    ${e.wedding ? wed(e.wedding) : ""}<span>${esc(e.text)}</span></li>`).join("") || `<li class="muted">Nothing yet. Queue some tasks, then end the week.</li>`;
+}
+
+function drawWeddingCard(w) {
+  const venue = w.booked.venue ? `${w.booked.venue.stars} stars, ${money(w.booked.venue.price)}` : "Not booked";
+  const when = w.status === "planned"
+    ? `${w.wedding_week} <span class="muted" style="font-weight:400">(${w.weeks_to_go === 0 ? "this week" : "in " + w.weeks_to_go})</span>`
+    : `${w.wedding_week}`;
+  const late = w.tasks.filter(t => t.status === "late" && !t.done_week).length;
+  const note = w.status === "failed" ? "Client cancelled, no fee"
+    : w.happiness ? `Happiness ${num(w.happiness.total)} (${esc(w.happiness.label)})`
+    : late ? `${late} task${late > 1 ? "s" : ""} late` : w.postponements ? `Postponed ${w.postponements}×` : "";
+  const button = w.status === "planned"
+    ? `<button class="small" data-act="extras" data-wedding="${esc(w.id)}">Extras…</button>`
+    : w.happiness ? `<button class="small quiet" data-act="card" data-wedding="${esc(w.id)}">Happiness card</button>` : "";
+  return `
+    <article class="panel wcard ${esc(w.id)}">
+      <div class="row"><span class="wed lg ${esc(w.id)}">${esc(w.id)}</span><h2 style="flex:1">Wedding ${esc(w.id)}</h2>${badge(w.badge)}</div>
+      <dl>
+        <div><dt>Wedding week</dt><dd class="num">${when}</dd></div>
+        <div><dt>Guests</dt><dd class="num">${w.guests}</dd></div>
+        <div><dt>Fee</dt><dd class="num">${money(w.fee)}</dd></div>
+        <div><dt>Venue</dt><dd>${venue}</dd></div>
+      </dl>
+      <div class="meter" role="img" aria-label="${w.tasks_done} of ${w.tasks_total} tasks done"><i style="width:${w.tasks_done / w.tasks_total * 100}%"></i></div>
+      <div class="foot"><span>${w.tasks_done} of ${w.tasks_total} tasks done · profit ${money(w.profit)}</span><span>${note}</span></div>
+      <div class="foot" style="margin-top:10px"><span>${w.outdoor ? "Outdoor" : "Indoor"} · ${coverCount(w)}</span>${button}</div>
+    </article>`;
+}
+
+function coverCount(w) {
+  const n = w.risks.filter(r => r.bought).length;
+  return n === 0 ? "No covers bought" : n === 1 ? "1 cover bought" : `${n} covers bought`;
+}
+
+function drawTasks() {
+  const filters = [["all", "All"], ...v.weddings.map(w => [w.id, `Wedding ${w.id}`]), ["attention", "Needs attention"]];
+  $("filters").innerHTML = filters.map(([k, label]) =>
+    `<button class="small quiet" aria-pressed="${ui.filter === k}" data-act="filter" data-filter="${esc(k)}">${label}</button>`).join("");
+  const rows = [];
+  for (const w of v.weddings) {
+    if (ui.filter !== "all" && ui.filter !== "attention" && ui.filter !== w.id) continue;
+    const tasks = w.tasks.filter(t => ui.filter !== "attention" || (!t.done_week && ["late", "risk"].includes(t.status)));
+    if (!tasks.length) continue;
+    rows.push(`<tr class="group ${esc(w.id)}"><td colspan="6">${wed(w.id)} Wedding ${esc(w.id)} · week ${w.wedding_week}</td></tr>`);
+    for (const t of tasks) rows.push(drawTaskRow(t));
+  }
+  $("tasks").innerHTML = rows.join("") || `<tr><td colspan="6" class="muted">Nothing needs attention.</td></tr>`;
+}
+
+function drawTaskRow(t) {
+  const notes = [];
+  if (t.waiting_on.length && !t.done_week) notes.push(`Needs ${t.waiting_on.join(", ")}`);
+  if (t.has_options && t.stars != null) notes.push(`Booked ${t.stars} stars for ${money(t.price)}`);
+  else if (t.has_options) notes.push("Two options to pick from when finished");
+  if (t.has_tiers) notes.push(t.tier ? `${t.tier} tier${t.price != null ? " for " + money(t.price) : ""}` : "No tier picked yet (Extras)");
+  const open = !t.done_week && t.status !== "closed";
+  let search = "";
+  if (t.has_options && open) {
+    search = `<button class="small quiet" aria-pressed="${t.keep_searching}" data-cmd='${attr({ type: "search", task: t.key, on: !t.keep_searching })}'
+      title="Keep working past the effort to find better options, up to ${t.search_cap} extra hours">Keep searching${t.extra_search ? ` (+${num(t.extra_search)} h)` : ""}</button>`;
+  }
+  const who = open
+    ? `<select data-act="assign" data-task="${esc(t.key)}" data-was="${esc(t.assigned || "")}" aria-label="Who works on ${esc(t.id)} ${esc(t.name)}">
+        <option value="">Nobody</option>${v.staff.map(s => `<option ${s.name === t.assigned ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>`
+    : t.assigned ? `<span class="who"><span class="av">${esc(t.assigned[0])}</span>${esc(t.assigned)}</span>` : `<span class="muted">—</span>`;
+  const lateBy = t.status === "late" && !t.done_week ? ` · ${v.week - t.due_week} wk` : "";
+  return `<tr>
+    <td class="task" data-l="Task"><b>${esc(t.id)} ${esc(t.name)}</b>${t.required ? ` <span class="req">${icon("star")}Required</span>` : ""}
+      ${notes.length ? `<small>${esc(notes.join(" · "))}</small>` : ""}${search}</td>
+    <td data-l="Skill">${skillName(t.skill)}</td>
+    <td class="num" data-l="Hours left">${t.done_week ? "—" : num(t.hours_left) + " h"}</td>
+    <td class="num" data-l="Due">Week ${t.due_week}</td>
+    <td data-l="Assigned">${who}</td>
+    <td data-l="Status">${badge(t.status, lateBy)}</td></tr>`;
+}
+
+function drawPerson(p) {
+  const task = key => { const [w, id] = key.split(":"); return v.weddings.find(x => x.id === w)?.tasks.find(t => t.id === id); };
+  const queue = p.queue.map((key, i) => {
+    const t = task(key);
+    const [w] = key.split(":");
+    return `<li>${wed(w)}<span class="t">${esc(t ? `${t.id} ${t.name}` : key)}</span>
+      <span class="qtools">
+        <button class="icon" ${i === 0 ? "disabled" : ""} aria-label="Move ${esc(key)} up" data-cmd='${attr({ type: "move", staff: p.name, task: key, position: i - 1 })}'>↑</button>
+        <button class="icon" ${i === p.queue.length - 1 ? "disabled" : ""} aria-label="Move ${esc(key)} down" data-cmd='${attr({ type: "move", staff: p.name, task: key, position: i + 1 })}'>↓</button>
+        <button class="icon" aria-label="Take ${esc(key)} off ${esc(p.name)}'s queue" data-cmd='${attr({ type: "unqueue", staff: p.name, task: key })}'>×</button>
+      </span></li>`;
+  }).join("");
+  const train = p.training
+    ? `<button class="small" data-cmd='${attr({ type: "untrain", staff: p.name })}'>Cancel training</button>`
+    : `<button class="small quiet" ${p.trainings >= p.max_trainings ? "disabled" : ""} data-cmd='${attr({ type: "train", staff: p.name })}'>Train (${p.trainings} of ${p.max_trainings})</button>`;
+  return `
+    <div class="person">
+      <div class="head"><span class="av">${esc(p.name[0])}</span><div><b>${esc(p.name)}</b><small>Speed ${num(p.speed)} · $${num(p.rate)}/h${p.training ? " · training this week" : ""}</small></div></div>
+      ${queue ? `<ol class="queue">${queue}</ol>` : `<p class="muted" style="font-size:13px;margin:10px 0">No tasks queued. Pick ${esc(p.name)} in the Assigned column.</p>`}
+      <div class="tools">
+        <button class="toggle ${p.overtime ? "on" : ""}" role="switch" aria-checked="${p.overtime}" data-cmd='${attr({ type: "overtime", staff: p.name, on: !p.overtime })}'><i></i>Overtime</button>
+        <span style="flex:1"></span>${train}
+      </div>
+    </div>`;
+}
+
+// --- Popups ------------------------------------------------------------------------------------
+function drawDialog(screen) {
+  const overlay = $("overlay"), box = $("dialog");
+  const pending = v.pending[0];
+  let html = "";
+  let wid = null;
+  if (screen === "dashboard" && pending && !ui.deferred) {
+    ui.extras = null;
+    wid = pending.wedding;
+    html = drawPending(pending);
+  } else if (screen === "dashboard" && ui.extras) {
+    wid = ui.extras;
+    html = drawExtras(v.weddings.find(w => w.id === ui.extras));
+  }
+  const wasOpen = overlay.classList.contains("show");
+  overlay.classList.toggle("show", !!html);
+  box.className = `dialog ${wid || ""}`;
+  box.innerHTML = html;
+  if (html && !wasOpen) box.querySelector("button.primary, button")?.focus();
+}
+
+function drawPending(p) {
+  const waiting = v.pending.length > 1 ? `<span class="muted" style="float:right;font-size:13px">1 of ${v.pending.length} decisions</span>` : "";
+  const later = `<button class="quiet" data-act="later">Decide later</button>`;
+  const w = v.weddings.find(x => x.id === p.wedding);
+  if (p.type === "choose_option") {
+    const what = p.task.endsWith("T3") ? "venue" : "caterer";
+    return `${waiting}${wed(p.wedding, `${p.wedding} · ${w.guests} guests`)}
+      <h2 id="dialog-h" style="margin-top:10px">${esc(p.name)} is done. Pick a ${what}.</h2>
+      <p>Option 1 is the cheaper one, option 2 the nicer one. More stars score more happiness.</p>
+      <div class="options">${p.options.map(o => `
+        <div class="option">
+          <span class="muted" style="font-size:13px">Option ${o.number}</span>${stars(o.stars)}
+          <div><div class="price num">${money(o.price)}</div><span class="muted" style="font-size:13px">${money(o.price / w.guests)} per guest</span></div>
+          <button class="${o.number === 1 ? "primary" : ""}" data-cmd='${attr({ type: "choose_option", task: p.task, option: o.number })}'>Book option ${o.number}</button>
+        </div>`).join("")}</div>
+      <div class="actions">${later}</div>`;
+  }
+  if (p.type === "set_tier") {
+    return `${waiting}${wed(p.wedding, `${p.wedding} · ${w.guests} guests`)}
+      <h2 id="dialog-h" style="margin-top:10px">${esc(p.name)} is finished. Pick a tier.</h2>
+      <p>No tier was picked before the work finished. The price is charged now.</p>
+      ${drawTierOptions(p.task, p.tiers, null, false, true)}
+      <div class="actions">${later}</div>`;
+  }
+  if (p.type === "decide_wedding") {
+    return `${waiting}${wed(p.wedding, `${p.wedding} · Week ${w.wedding_week}`)}
+      <h2 id="dialog-h" style="margin-top:10px">Wedding ${esc(p.wedding)} is this week, but ${p.missing.length === 1 ? "a task isn't" : p.missing.length + " tasks aren't"} finished</h2>
+      <p>None of them is required, so the wedding can go ahead. Each unfinished task can cause a problem on the day.</p>
+      <ul class="missing">${p.missing.map(m => `<li><span><b>${esc(m.task)} ${esc(m.name)}</b> <span class="muted">· ${num(m.hours_left)} hours left</span></span>${badge("late")}</li>`).join("")}</ul>
+      <div class="options">
+        <div class="option">
+          <h3>Postpone one week</h3>
+          <div class="price num">${money(p.postpone_cost)}</div>
+          <ul><li>Moves the wedding to week ${p.postpone_to_week}</li><li>${p.postpone_happiness} happiness</li><li>Postponements left: ${p.postponements_left}</li></ul>
+          <button ${p.postponements_left > 0 ? "" : "disabled"} data-cmd='${attr({ type: "decide_wedding", wedding: p.wedding, choice: "postpone" })}'>Postpone</button>
+        </div>
+        <div class="option pick">
+          <h3>Go ahead</h3>
+          <ul><li>${p.missing.length} unfinished task${p.missing.length === 1 ? "" : "s"}</li><li>Problems on the day can be fixed for a price</li><li>Late tasks score half points</li></ul>
+          <button class="primary" data-cmd='${attr({ type: "decide_wedding", wedding: p.wedding, choice: "go_ahead" })}'>Hold the wedding</button>
+        </div>
+      </div>
+      <div class="actions">${later}</div>`;
+  }
+  if (p.type === "answer_fix") {
+    return `${waiting}${wed(p.wedding, `${p.wedding} · Wedding day, ${p.hour}:00`)}
+      <h2 id="dialog-h" style="margin-top:10px">Problem: ${esc(p.name)}</h2>
+      <p>${esc(p.text)}</p>
+      ${drawDaySoFar(w)}
+      <div class="options">
+        <div class="option pick">
+          <h3>Pay to fix it</h3>
+          <div class="price num">${money(p.fix_cost)}</div>
+          <ul><li>${pct(p.fix_chance)} chance it works</li><li>A fixed problem costs 1 happiness point</li></ul>
+          <button class="primary" data-cmd='${attr({ type: "answer_fix", wedding: p.wedding, pay: true })}'>Pay ${money(p.fix_cost)}</button>
+        </div>
+        <div class="option">
+          <h3>Let it go</h3>
+          <div class="price num">$0</div>
+          <ul><li>An unfixed problem costs 5 happiness points</li></ul>
+          <button data-cmd='${attr({ type: "answer_fix", wedding: p.wedding, pay: false })}'>Leave it</button>
+        </div>
+      </div>
+      <div class="actions">${later}</div>`;
+  }
+  return `<h2 id="dialog-h">Unknown decision: ${esc(p.type)}</h2><div class="actions">${later}</div>`;
+}
+
+function drawDaySoFar(w) {
+  if (!w.day) return "";
+  const rows = w.day.segments.filter(s => s.state !== "upcoming").map(s => {
+    const notes = [...s.covered.map(c => c.text), ...s.problems.filter(p => p.paid !== null).map(p => `${p.name}: ${p.paid ? (p.fixed ? "fixed" : "fix failed") : "left unfixed"}`)];
+    return `<li><time>${s.hour}:00</time><span>${esc(s.name)}</span><span class="muted">${esc(notes.join(" · "))}</span></li>`;
+  }).join("");
+  return `<ol class="dayline">${rows}</ol>`;
+}
+
+function drawTierOptions(task, tiers, current, locked = false, suggest = false) {
+  return `<div class="options tiers">${tiers.map(t => `
+    <div class="option ${t.tier === current ? "pick" : ""}">
+      <h3>${esc(t.tier)}</h3>
+      <div class="price num">${money(t.price)}</div>
+      <ul><li>+${t.look_points} look and feel points</li></ul>
+      ${locked ? "" : t.tier === current ? badge("done").replace("Done", "Picked")
+        : `<button class="${suggest && t.tier === "Standard" ? "primary" : ""}" data-cmd='${attr({ type: "set_tier", task, tier: t.tier })}'>${current ? "Switch to" : "Pick"} ${esc(t.tier)}</button>`}
+    </div>`).join("")}</div>`;
+}
+
+function drawExtras(w) {
+  const covers = w.risks.map(r => {
+    const what = r.odds == null
+      ? "Halves the price of fixing task problems on the day."
+      : `${pct(r.odds)} chance at ${r.hour}:00. Without cover, fixing costs ${money(r.fix_cost)} and works ${pct(r.fix_chance)} of the time.`;
+    const action = r.bought ? badge("done").replace("Done", "Bought")
+      : `<button class="small" data-cmd='${attr({ type: "buy_risk", wedding: w.id, risk: r.risk })}'>Buy ${esc(r.cover)} · ${money(r.price)}</button>`;
+    return `<li><div><b>${esc(r.name)}</b><small class="muted">${esc(what)}</small></div>${action}</li>`;
+  }).join("");
+  const tierTasks = w.tasks.filter(t => t.has_tiers);
+  const tiers = tierTasks.map(t => `
+    <h3 style="margin-top:16px">${esc(t.id)} ${esc(t.name)}</h3>
+    ${t.done_week ? `<p class="muted">Finished with the ${esc(t.tier)} tier.</p>` : ""}
+    ${drawTierOptions(t.key, t.tiers, t.tier, !!t.done_week)}`).join("");
+  return `${wed(w.id, `${w.id} · Week ${w.wedding_week} · ${w.outdoor ? "outdoor" : "indoor"}`)}
+    <h2 id="dialog-h" style="margin-top:10px">Extras for wedding ${esc(w.id)}</h2>
+    <p>Cover prices go up as the wedding gets closer. Tier prices are charged when the task finishes, and you can switch until then.</p>
+    <h3>Risk cover</h3>
+    <ul class="covers">${covers}</ul>
+    ${tiers}
+    <div class="actions"><button class="primary" data-act="close">Done</button></div>`;
+}
+
+// --- Happiness card and season results -------------------------------------------------------
+function drawHappiness(w) {
+  const h = w.happiness, max = h.max;
+  const parts = [
+    ["Tasks finished on time", h.on_time, max.on_time, "Required 4 points, optional 3, late tasks half"],
+    ["Venue and food quality", h.quality, max.quality, "From the stars you booked"],
+    ["Look and feel", h.look, max.look, "Decor and music tiers"],
+    ["Day ran smoothly", h.day, max.day, "Problems on the day take points off"],
+  ];
+  const segs = w.day ? w.day.segments : [];
+  const day = segs.map(s => {
+    const bad = s.problems.some(p => !p.fixed);
+    const notes = [...s.covered.map(c => c.text), ...s.problems.map(p => `${p.name}: ${p.paid ? (p.fixed ? `fixed for ${money(p.fix_cost)}` : `paid ${money(p.fix_cost)}, fix failed`) : "left unfixed"}`)];
+    return `<li><time>${s.hour}:00</time><span style="color:var(--${bad ? "risk" : "ok"}-ink)">${icon(bad ? "alert" : "check")}</span>
+      <span>${esc(s.name)}${notes.length ? `<small class="muted" style="display:block">${esc(notes.join(" · "))}</small>` : ""}</span>
+      <span class="badge ${bad ? "s-risk" : "s-ok"}">${bad ? icon("alert") + "Problem" : icon("check") + "OK"}</span></li>`;
+  }).join("");
+  const back = v.season_over ? "See season results" : `Back to week ${v.week}`;
+  $("s-happiness").innerHTML = `
+    <div class="page">
+      <div class="panel card-hero ${esc(w.id)}">
+        <div class="dial" style="--v:${h.total}"><div><span>Happiness</span><b class="num">${num(h.total)}</b><span>of 100</span></div></div>
+        <div>
+          ${wed(w.id, `Wedding ${w.id} · Week ${w.wedding_week}`)}
+          <h1 style="margin:10px 0 6px">${esc(h.label)}</h1>
+          <p class="muted">${w.status === "failed" ? "The client cancelled and paid no fee." : `${w.guests} guests.${w.day ? ` Fixes on the day cost ${money(w.day.fix_spent)}.` : ""}`}</p>
+        </div>
+      </div>
+      <div class="grid2">
+        <section class="panel">
+          <header><h2>Score</h2></header>
+          <div class="scores">${parts.map(([l, val, m, n]) => `
+            <div class="score"><span>${l} <small class="muted">· ${n}</small></span><em class="num">${num(val)} / ${m}</em>
+            <div class="bar"><i style="width:${m ? val / m * 100 : 0}%"></i></div></div>`).join("")}
+            <div class="score neg"><span>Postponing <small class="muted">· ${w.postponements} time${w.postponements === 1 ? "" : "s"}</small></span><em class="num">${num(h.postponed)}</em>
+            <div class="bar"><i style="width:${Math.min(100, Math.abs(h.postponed) * 10)}%"></i></div></div>
+          </div>
+        </section>
+        <section class="panel">
+          <header><h2>On the day</h2></header>
+          ${day ? `<ol class="timeline">${day}</ol>` : `<p class="muted">The wedding never happened.</p>`}
+        </section>
+      </div>
+      <section class="panel">
+        <header><h2>Wedding ${esc(w.id)} money</h2></header>
+        <table class="money"><tbody>
+          <tr><td>Fee from the couple</td><td>${money(w.status === "failed" ? 0 : w.fee)}</td></tr>
+          <tr><td>Everything spent on this wedding</td><td>${money(-w.spent)}</td></tr>
+          <tr class="total"><td>Profit</td><td>${money(w.profit)} (${pct(w.profit_share)})</td></tr>
+        </tbody></table>
+      </section>
+      <div style="display:flex;justify-content:flex-end"><button class="primary" data-act="card-done">${back}</button></div>
+    </div>`;
+  $("s-happiness").querySelector("button.primary").focus();
+}
+
+function drawSeason() {
+  const t = v.totals;
+  const avg = t.average_happiness;
+  const title = `${t.weddings_held} of ${t.weddings_total} weddings held and a ${money(t.profit)} ${t.profit >= 0 ? "profit" : "loss"}`;
+  $("s-season").innerHTML = `
+    <div class="page">
+      <div class="panel" style="border-top:4px solid var(--accent)">
+        <span class="muted">Season over · ${v.season_weeks} weeks · seed ${v.seed}</span>
+        <h1 style="margin:8px 0 14px">${esc(title)}</h1>
+        <div class="stats">
+          <div class="stat"><b class="big num">${money(t.profit)}</b><span>Season profit, ${pct(t.profit_share)} of fees</span></div>
+          <div class="stat"><b class="big num">${avg == null ? "—" : num(avg)}</b><span>Average happiness</span></div>
+          <div class="stat"><b class="big num">${t.postponements}</b><span>Postponements</span></div>
+        </div>
+      </div>
+      <section class="panel">
+        <header><h2>Happiness by wedding</h2></header>
+        <div class="scores">${v.weddings.map(w => `
+          <div class="score ${esc(w.id)}"><span>${wed(w.id)} Wedding ${esc(w.id)}${w.happiness ? ` <small class="muted">· ${esc(w.happiness.label)}</small>` : ""}</span><em class="num">${w.happiness ? num(w.happiness.total) : "—"}</em>
+          <div class="bar"><i style="width:${w.happiness ? w.happiness.total : 0}%;background:var(--w)"></i></div></div>`).join("")}</div>
+      </section>
+      <section class="panel">
+        <header><h2>Money by wedding</h2></header>
+        <div class="scroll"><table class="stack">
+          <thead><tr><th>Wedding</th><th>Week</th><th>Guests</th><th>Fee</th><th>Costs</th><th>Profit</th></tr></thead>
+          <tbody>${v.weddings.map(w => `
+            <tr><td data-l="Wedding">${wed(w.id)} ${w.status === "failed" ? badge("failed") : ""}</td><td class="num" data-l="Week">${w.wedding_week}</td><td class="num" data-l="Guests">${w.guests}</td>
+            <td class="num" data-l="Fee">${money(w.status === "failed" ? 0 : w.fee)}</td><td class="num" data-l="Costs">${money(w.spent)}</td><td class="num" data-l="Profit"><b>${money(w.profit)}</b></td></tr>`).join("")}
+            <tr><td><b>Season</b></td><td></td><td class="num">${v.weddings.reduce((a, w) => a + w.guests, 0)}</td><td class="num">${money(t.fees)}</td><td class="num">${money(t.spent)}</td><td class="num"><b>${money(t.profit)}</b></td></tr>
+          </tbody>
+        </table></div>
+      </section>
+      <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+        ${v.weddings.filter(w => w.happiness).map(w => `<button class="quiet" data-act="card" data-wedding="${esc(w.id)}">Wedding ${esc(w.id)} card</button>`).join("")}
+        <button class="primary" data-act="new-game">Play another season</button>
+      </div>
+    </div>`;
+}
+
+// --- Clicks and keys -----------------------------------------------------------------------------
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-cmd], [data-act]");
+  if (!el || el.disabled) return;
+  if (el.dataset.cmd) return void send(JSON.parse(el.dataset.cmd), el);
+  const act = el.dataset.act;
+  if (act === "new-game") {
+    if (v.season_over || confirmInline(el)) newGame();
+  } else if (act === "extras") { ui.extras = el.dataset.wedding; render(); }
+  else if (act === "close") { ui.extras = null; render(); }
+  else if (act === "later") { ui.deferred = true; render(); }
+  else if (act === "answer") { ui.deferred = false; render(); }
+  else if (act === "filter") { ui.filter = el.dataset.filter; render(); }
+  else if (act === "card") { ui.card = el.dataset.wedding; render(); }
+  else if (act === "card-done") { ui.card = null; render(); }
+});
+
+// "New game" mid-season asks once by changing its own label, instead of a browser dialog.
+function confirmInline(el) {
+  if (el.dataset.armed) return true;
+  el.dataset.armed = "1";
+  el.textContent = "Click again to start over";
+  setTimeout(() => { if (el.isConnected) { delete el.dataset.armed; el.textContent = "New game"; } }, 4000);
+  return false;
+}
+
+document.addEventListener("change", e => {
+  const el = e.target;
+  if (el.dataset.act !== "assign") return;
+  const task = el.dataset.task, was = el.dataset.was, to = el.value;
+  if (was && !send({ type: "unqueue", staff: was, task }, el)) return;
+  if (to && !send({ type: "queue", staff: to, task }, el) && was) send({ type: "queue", staff: was, task });
+});
+
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || !$("overlay").classList.contains("show")) return;
+  if (ui.extras && !(v.pending.length && !ui.deferred)) ui.extras = null;
+  else ui.deferred = true;
+  render();
+});
+
+// --- Start ---------------------------------------------------------------------------------------
+try {
+  engine = await loadEngine({ onStatus: text => { $("load-status").textContent = text; } });
+  newGame();
+} catch (err) {
+  console.error(err);
+  $("load-status").innerHTML = `${icon("alert")} The game couldn't load: ${esc(err.message)}<br>
+    Open the page through a web address (see README), not by double-clicking the file.`;
+}
