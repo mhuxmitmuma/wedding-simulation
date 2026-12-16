@@ -25,7 +25,7 @@ const EVENT_ICONS = {
   task_done: "check", option_booked: "check", tier_booked: "check", training_done: "check", risk_bought: "check",
   risk_covered: "check", wedding_held: "check", day_started: "rings", day_over: "rings", week_ended: "clock",
   options_ready: "note", tier_needed: "note", wedding_check: "alert", problem: "alert", fix_result: "note",
-  wedding_failed: "late", wedding_postponed: "clock", day_segment: "clock",
+  wedding_failed: "late", wedding_postponed: "clock", day_problem: "alert",
 };
 
 // --- State of the screen (not of the game) ---------------------------------------------
@@ -147,7 +147,19 @@ function drawWeddingCard(w) {
       <div class="meter" role="img" aria-label="${w.tasks_done} of ${w.tasks_total} tasks done"><i style="width:${w.tasks_done / w.tasks_total * 100}%"></i></div>
       <div class="foot"><span>${w.tasks_done} of ${w.tasks_total} tasks done · profit ${money(w.profit)}</span><span>${note}</span></div>
       <div class="foot" style="margin-top:10px"><span>${w.outdoor ? "Outdoor" : "Indoor"} · ${coverCount(w)}</span>${button}</div>
+      ${w.status === "planned" ? drawReadiness(w) : ""}
     </article>`;
+}
+
+// Day readiness: the planning gaps that could cause problems on the day, while there's time to act.
+function drawReadiness(w) {
+  if (!w.readiness.length) {
+    return `<p class="ready ok">${icon("check")}<span><b>Day readiness:</b> no planning gaps so far. Tasks finished on time at Standard or better never cause problems.</span></p>`;
+  }
+  const rows = w.readiness.map(r => `<li><span><b>${esc(r.task)} ${esc(r.name)}</b> <small class="muted">${esc(r.cause)}${r.finished ? "" : `. Certain problem if still unfinished on the day`}</small></span>
+    <span class="badge ${r.odds >= .5 ? "s-late" : "s-risk"}">${icon("alert")}${pct(r.odds)}</span></li>`).join("");
+  return `<details class="ready"><summary>${icon("alert")}<b>Day readiness:</b> ${w.readiness.length} planning gap${w.readiness.length === 1 ? "" : "s"} could cause problems</summary>
+    <ul class="gaps">${rows}</ul></details>`;
 }
 
 function coverCount(w) {
@@ -271,7 +283,7 @@ function drawPending(p) {
   if (p.type === "decide_wedding") {
     return `${waiting}${wed(p.wedding, `${p.wedding} · Week ${w.wedding_week}`)}
       <h2 id="dialog-h" style="margin-top:10px">Wedding ${esc(p.wedding)} is this week, but ${p.missing.length === 1 ? "a task isn't" : p.missing.length + " tasks aren't"} finished</h2>
-      <p>None of them is required, so the wedding can go ahead. Each unfinished task can cause a problem on the day.</p>
+      <p>None of them is required, so the wedding can go ahead. Each unfinished task will cause a problem on the day.</p>
       <ul class="missing">${p.missing.map(m => `<li><span><b>${esc(m.task)} ${esc(m.name)}</b> <span class="muted">· ${num(m.hours_left)} hours left</span></span>${badge("late")}</li>`).join("")}</ul>
       <div class="options">
         <div class="option">
@@ -282,28 +294,31 @@ function drawPending(p) {
         </div>
         <div class="option pick">
           <h3>Go ahead</h3>
-          <ul><li>${p.missing.length} unfinished task${p.missing.length === 1 ? "" : "s"}</li><li>Problems on the day can be fixed for a price</li><li>Late tasks score half points</li></ul>
+          <ul><li>${p.missing.length} unfinished task${p.missing.length === 1 ? "" : "s"}</li><li>Each one causes a problem on the day</li><li>Late tasks score half points</li></ul>
           <button class="primary" data-cmd='${attr({ type: "decide_wedding", wedding: p.wedding, choice: "go_ahead" })}'>Hold the wedding</button>
         </div>
       </div>
       <div class="actions">${later}</div>`;
   }
   if (p.type === "answer_fix") {
-    return `${waiting}${wed(p.wedding, `${p.wedding} · Wedding day, ${p.hour}:00`)}
-      <h2 id="dialog-h" style="margin-top:10px">Problem: ${esc(p.name)}</h2>
-      <p>${esc(p.text)}</p>
-      ${drawDaySoFar(w)}
+    const pen = w.day.penalties;
+    return `${waiting}${wed(p.wedding, `${p.wedding} · Week ${w.wedding_week} · ${w.guests} guests`)}
+      <h2 id="dialog-h" style="margin-top:10px">Wedding ${esc(p.wedding)}'s day</h2>
+      <p>${daySummaryLine(w.day)} Every problem comes from a planning gap, named below.</p>
+      ${drawDayTimeline(w.day)}
+      <h3>Decision ${p.decision_number} of ${p.decisions} · ${p.hour}:00 ${esc(p.name)}</h3>
+      <p>${esc(p.text)} <span class="muted">${esc(p.because)}</span></p>
       <div class="options">
         <div class="option pick">
           <h3>Pay to fix it</h3>
           <div class="price num">${money(p.fix_cost)}</div>
-          <ul><li>${pct(p.fix_chance)} chance it works</li><li>A fixed problem costs 1 happiness point</li></ul>
+          <ul><li>${pct(p.fix_chance)} chance it works</li><li>A fixed problem costs ${pen.fixed} happiness point${pen.fixed === 1 ? "" : "s"}</li></ul>
           <button class="primary" data-cmd='${attr({ type: "answer_fix", wedding: p.wedding, pay: true })}'>Pay ${money(p.fix_cost)}</button>
         </div>
         <div class="option">
           <h3>Let it go</h3>
           <div class="price num">$0</div>
-          <ul><li>An unfixed problem costs 5 happiness points</li></ul>
+          <ul><li>An unfixed problem costs ${pen.unfixed} happiness points</li></ul>
           <button data-cmd='${attr({ type: "answer_fix", wedding: p.wedding, pay: false })}'>Leave it</button>
         </div>
       </div>
@@ -312,13 +327,33 @@ function drawPending(p) {
   return `<h2 id="dialog-h">Unknown decision: ${esc(p.type)}</h2><div class="actions">${later}</div>`;
 }
 
-function drawDaySoFar(w) {
-  if (!w.day) return "";
-  const rows = w.day.segments.filter(s => s.state !== "upcoming").map(s => {
-    const notes = [...s.covered.map(c => c.text), ...s.problems.filter(p => p.paid !== null).map(p => `${p.name}: ${p.paid ? (p.fixed ? "fixed" : "fix failed") : "left unfixed"}`)];
-    return `<li><time>${s.hour}:00</time><span>${esc(s.name)}</span><span class="muted">${esc(notes.join(" · "))}</span></li>`;
-  }).join("");
-  return `<ol class="dayline">${rows}</ol>`;
+const OUTCOME = {
+  staff: ["s-risk", "Staff handled"], waiting: ["s-risk", "Your call now"], next: ["s-wait", "Your call next"],
+  fixed: ["s-ok", "Fixed"], fix_failed: ["s-late", "Fix failed"], unfixed: ["s-late", "Left unfixed"],
+};
+
+function daySummaryLine(d) {
+  if (!d.problems) return "The day ran smoothly.";
+  const staff = d.staff_handled ? ` Your staff handled ${d.staff_handled} on site (−${d.penalties.staff} happiness each).` : "";
+  return `${d.problems} problem${d.problems === 1 ? "" : "s"} on the day. ${d.decisions} need${d.decisions === 1 ? "s" : ""} your call.${staff}`;
+}
+
+// The whole day at once: each segment, its problems with their planning cause, and what happened.
+function drawDayTimeline(d) {
+  return `<ol class="timeline day">${d.segments.map(s => {
+    const items = [
+      ...s.covered.map(c => `<li class="note ok">${icon("check")}<span>${esc(c.text)}</span></li>`),
+      ...s.problems.map(p => {
+        const [cls, word] = OUTCOME[p.outcome];
+        const cost = p.paid ? ` for ${money(p.fix_cost)}` : "";
+        return `<li class="note${p.now ? " now" : ""}">${icon("alert")}<span><b>${esc(p.name)}:</b> ${esc(p.text)}
+          <small class="muted">${esc(p.because)}</small></span><span class="badge ${cls}">${word}${cost}</span></li>`;
+      }),
+    ].join("");
+    return `<li><time>${s.hour}:00</time><span style="color:var(--${s.smooth ? "ok" : "risk"}-ink)">${icon(s.smooth ? "check" : "alert")}</span>
+      <span>${esc(s.name)}${items ? `<ul class="notes">${items}</ul>` : ""}</span>
+      <span class="badge ${s.smooth ? "s-ok" : "s-risk"}">${s.smooth ? icon("check") + "OK" : icon("alert") + "Problem"}</span></li>`;
+  }).join("")}</ol>`;
 }
 
 function drawTierOptions(task, tiers, current, locked = false, suggest = false) {
@@ -364,14 +399,7 @@ function drawHappiness(w) {
     ["Look and feel", h.look, max.look, "Decor and music tiers"],
     ["Day ran smoothly", h.day, max.day, "Problems on the day take points off"],
   ];
-  const segs = w.day ? w.day.segments : [];
-  const day = segs.map(s => {
-    const bad = s.problems.some(p => !p.fixed);
-    const notes = [...s.covered.map(c => c.text), ...s.problems.map(p => `${p.name}: ${p.paid ? (p.fixed ? `fixed for ${money(p.fix_cost)}` : `paid ${money(p.fix_cost)}, fix failed`) : "left unfixed"}`)];
-    return `<li><time>${s.hour}:00</time><span style="color:var(--${bad ? "risk" : "ok"}-ink)">${icon(bad ? "alert" : "check")}</span>
-      <span>${esc(s.name)}${notes.length ? `<small class="muted" style="display:block">${esc(notes.join(" · "))}</small>` : ""}</span>
-      <span class="badge ${bad ? "s-risk" : "s-ok"}">${bad ? icon("alert") + "Problem" : icon("check") + "OK"}</span></li>`;
-  }).join("");
+  const day = w.day ? `<p class="muted">${esc(daySummaryLine(w.day))}</p>${drawDayTimeline(w.day)}` : "";
   const back = v.season_over ? "See season results" : `Back to week ${v.week}`;
   $("s-happiness").innerHTML = `
     <div class="page">
@@ -395,7 +423,7 @@ function drawHappiness(w) {
         </section>
         <section class="panel">
           <header><h2>On the day</h2></header>
-          ${day ? `<ol class="timeline">${day}</ol>` : `<p class="muted">The wedding never happened.</p>`}
+          ${day || `<p class="muted">The wedding never happened.</p>`}
         </section>
       </div>
       <section class="panel">

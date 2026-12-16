@@ -27,11 +27,15 @@ class Problem:
     paid: bool | None = None     # None until the player answers the fix prompt
     fixed: bool = False
     risk_id: str | None = None
+    kind: str = "late"           # what caused it: unfinished, late, budget or risk
+    cause: str = ""              # the planning gap behind it, as a sentence ending ("Decor finished 2 weeks late")
+    prompt: bool = True          # True: the player decides whether to pay; False: staff handled it on site
 
 
 @dataclass
 class Day:
-    """A wedding day in progress. Problems are rolled when the day starts and played in order."""
+    """A wedding day. Problems are rolled when the day starts and shown all at once; the
+    ones with prompt True wait, earliest first, for a pay-or-leave answer."""
     problems: list[Problem]
     covered: list[Problem] = field(default_factory=list)   # risks that hit but were covered
     segment: int = 0             # next segment to play

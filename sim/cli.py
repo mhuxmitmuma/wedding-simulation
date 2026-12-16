@@ -51,6 +51,8 @@ def print_status(v):
             covers = [f"{r['risk']} ({r['cover'].lower()}) " + ("bought" if r["bought"] else f"${r['price']:,.0f}")
                       for r in w["risks"]]
             print(f"  Cover: {'; '.join(covers)}")
+            for r in w["readiness"]:
+                print(f"  Day readiness: {r['task']} {r['cause']}: {r['odds']:.0%} chance of a problem")
     for s in v["staff"]:
         queue = " > ".join(s["queue"]) or "(empty)"
         flags = " TRAINING" if s["training"] else " OT" if s["overtime"] else ""
@@ -111,7 +113,7 @@ def parse(line):
 def print_events(events):
     for event in events:
         if event["type"] in ("option_booked", "tier_booked", "fix_result", "problem", "risk_covered",
-                             "day_segment"):
+                             "day_problem"):
             print("   ", event["text"])
         elif event["type"] not in ("week_ended", "options_ready", "tier_needed"):   # prompts show these
             print(" *", event["text"])
@@ -186,7 +188,7 @@ def ask_wedding(p, ask):
     print(f"\nWedding {p['wedding']} is this week, but these aren't finished: {missing}.")
     print(f"  p) postpone one week: ${p['postpone_cost']:,.0f}, {p['postpone_happiness']} happiness "
           f"({p['postponements_left']} of {MAX_POSTPONEMENTS} postponements left)")
-    print("  g) go ahead: each unfinished task causes a problem on the day")
+    print("  g) go ahead: each unfinished task causes a problem on the day, and late or Budget tasks may too")
     while True:
         answer = ask("Postpone or go ahead? [p/g]: ").strip().lower()
         if answer in ("p", "g"):

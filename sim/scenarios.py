@@ -57,8 +57,10 @@ MAX_POSTPONEMENTS = 2           # postponements allowed per wedding; never past 
 FAILED_FEE_SHARE = 0.0          # share of the fee kept when a wedding fails (0 = no fee)
 
 # --- Wedding day (sheet section 5) -------------------------------------------------
-# Played hour by hour after the wedding goes ahead. At each segment, every linked task
-# rolls once for a problem. A problem pauses the day for a pay-to-fix prompt.
+# Problems on the day come only from planning gaps: a linked task that was never finished,
+# finished late, or booked at the Budget tier. A task finished on time at Standard or better
+# never causes a problem. On top of that, at most one random event (rain, DJ, officiant) can
+# happen per wedding. The day shows as one summary; only the worst problems ask you to pay.
 DAY_START_HOUR = 12             # first hour of the day (24-hour clock)
 DAY_END_HOUR = 23               # last hour of the day
 SEGMENTS = [                    # hour, segment, linked tasks
@@ -83,14 +85,17 @@ PROBLEM_TEXT = {                # task: (what goes wrong if it was done, if it w
     "T11": ("The run sheet has the speeches in the wrong order.", "There's no run sheet."),
     "T12": ("A vendor never got the final confirmation.", "No vendor was confirmed."),
 }
-EARLY_WEEKS = 2                 # finished this many weeks before its due week counts as early
-PROBLEM_CHANCE_EARLY = 0.02     # problem odds for a task finished early
-PROBLEM_CHANCE_ON_TIME = 0.05   # problem odds for a task finished on time
-PROBLEM_CHANCE_PER_WEEK_LATE = 0.15  # added odds per week late
-PROBLEM_CHANCE_LATE_CAP = 0.50  # most odds for a late task
-PROBLEM_CHANCE_UNFINISHED = 1.0 # odds for a task never finished
-RUN_SHEET_TASK = "T11"          # if this is late or unfinished, every other segment gets riskier
-RUN_SHEET_PENALTY = 0.10        # added to the odds of every task in every other segment
+PROBLEM_CHANCE_UNFINISHED = 1.0 # odds for a linked task never finished
+PROBLEM_CHANCE_LATE_1_WEEK = 0.35   # odds for a task finished 1 week late
+PROBLEM_CHANCE_LATE_2_WEEKS = 0.70  # odds for a task finished 2 or more weeks late
+PROBLEM_CHANCE_BUDGET_TIER = 0.25   # odds for decor or music booked at this tier
+BUDGET_TIER = "Budget"          # the tier that counts as a planning gap
+RUN_SHEET_TASK = "T11"          # if this is late or unfinished, other gaps get riskier
+RUN_SHEET_PENALTY = 0.10        # added to the odds of every OTHER task that already has a gap
+MAX_RANDOM_EVENTS = 1           # random events (risks) per wedding, covered or not; the earliest hit counts
+MAX_FIX_PROMPTS = 2             # pay-to-fix decisions per wedding, for the most damaging problems
+STAFF_HANDLED_PENALTY = 3       # day points lost per problem past MAX_FIX_PROMPTS (staff handle it on site)
+PROMPT_ORDER = ["unfinished", "risk", "late", "budget"]   # most damaging first; ties go to the dearer fix
 FIX_COST_MIN = 500              # lowest fix cost for a task problem
 FIX_COST_SHARE = 0.5            # fix cost as a share of the task's vendor cost
 FIX_SUCCESS_FINISHED = 0.8      # chance a fix works if the task was finished (late or not)

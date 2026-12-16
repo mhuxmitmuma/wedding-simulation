@@ -108,7 +108,7 @@ def test_every_command_has_help_and_fields():
 def test_a_season_plays_through_commands_alone():
     state, events = play_season()
     kinds = {e["type"] for e in events}
-    assert {"task_done", "options_ready", "option_booked", "day_started", "day_segment",
+    assert {"task_done", "options_ready", "option_booked", "day_started",
             "day_over", "week_ended"} <= kinds
     assert all(w.status == "held" for w in state.weddings)
     assert state.log == events
@@ -132,15 +132,17 @@ def test_answers_count_toward_the_week_just_played():
     assert [e["type"] for e in result["view"]["last_week"]][-1] == "option_booked"
 
 
-def test_day_events_come_in_hour_order_with_problems_and_fixes():
+def test_day_events_list_every_problem_then_each_decision_and_its_answer():
     _, events = play_season()
     day_a = [e for e in events if e.get("wedding") == "A" and e["type"] in
-             ("day_started", "day_segment", "problem", "fix_result", "day_over")]
+             ("day_started", "day_problem", "problem", "fix_result", "day_over")]
     assert day_a[0]["type"] == "day_started" and day_a[-1]["type"] == "day_over"
-    hours = [e["hour"] for e in day_a if e["type"] == "day_segment"]
-    assert hours == [12, 14, 15, 17, 19, 20, 23]
-    problems = [i for i, e in enumerate(day_a) if e["type"] == "problem"]
-    for i in problems:                       # each problem's answer comes right after it
+    listed = [e for e in day_a if e["type"] == "day_problem"]
+    assert [e["hour"] for e in listed] == sorted(e["hour"] for e in listed)
+    assert all(e["cause"] for e in listed)          # every problem names its planning cause
+    prompts = [i for i, e in enumerate(day_a) if e["type"] == "problem"]
+    assert len(prompts) == sum(e["decision"] for e in listed)
+    for i in prompts:                        # each decision's answer comes right after it
         assert day_a[i + 1]["type"] == "fix_result"
 
 
@@ -192,7 +194,7 @@ def test_view_totals_and_happiness_after_a_season():
     for w in v["weddings"]:
         assert w["happiness"]["total"] == sum(w["happiness"][k] for k in
                                               ("on_time", "quality", "look", "day", "postponed"))
-        assert all(s["state"] == "played" for s in w["day"]["segments"])
+        assert w["day"]["done"] and w["day"]["decisions_left"] == 0
 
 
 # --- Terminal parsing ------------------------------------------------------------
