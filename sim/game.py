@@ -1,0 +1,380 @@
+"""The one doorway into the game for any interface (web page or terminal).
+
+    state = new_game()
+    result = apply(state, {"type": "queue", "staff": "Sam", "task": "A:T1"})
+    result -> {"ok": True, "error": None, "events": [...], "view": {...}}
+
+Every player action is one command: a small dict with a "type" and its fields (see
+COMMANDS). A bad command changes nothing and comes back with ok False and a plain error.
+The view is plain data (dicts, lists, numbers, strings) that a screen can show as is: the
+interface never redoes game math. Events say what just happened, each with a type for the
+interface to react to and the sentence the terminal prints. The rules themselves stay in
+engine.py; this file only routes commands, builds the view and words the events.
+"""
+import copy
+
+from sim import engine
+from sim.engine import (due_week, find_task, happiness, happiness_max, is_late, is_ready,
+                        profit, task_key, unfinished, postpone_cost, can_postpone,
+                        describe_problem, SEARCH_CAP_HOURS)
+from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, MAX_TRAININGS,
+                           MAX_POSTPONEMENTS, POSTPONE_HAPPINESS, SEGMENTS, AT_RISK_WEEKS)
+
+
+def new_game(seed=1):
+    return build_state(seed)
+
+
+# --- Commands --------------------------------------------------------------------------
+
+def _staff(state, cmd):
+    name = cmd["staff"]
+    if name not in state.staff:
+        raise ValueError(f"No staff member called {name}.")
+    return name
+
+
+def _task(cmd):
+    return str(cmd["task"]).upper()
+
+
+def _on(cmd):
+    if not isinstance(cmd["on"], bool):
+        raise ValueError("'on' must be true or false.")
+    return cmd["on"]
+
+
+def _choose(state, cmd):
+    if cmd["option"] not in (1, 2):
+        raise ValueError("Pick option 1 or 2.")
+    engine.choose_option(state, _task(cmd), cmd["option"] - 1)
+
+
+def _decide(state, cmd):
+    if cmd["choice"] not in ("postpone", "go_ahead"):
+        raise ValueError("Choice must be postpone or go_ahead.")
+    engine.decide_wedding(state, str(cmd["wedding"]).upper(), postpone=cmd["choice"] == "postpone")
+
+
+def _fix(state, cmd):
+    if not isinstance(cmd["pay"], bool):
+        raise ValueError("'pay' must be true or false.")
+    engine.answer_fix(state, str(cmd["wedding"]).upper(), pay=cmd["pay"])
+
+
+def _end_week(state, cmd):
+    if state.week > SEASON_WEEKS:
+        raise ValueError("The season is over.")
+    engine.advance_week(state)
+
+
+# type: (fields it needs, what it does, handler)
+COMMANDS = {
+    "queue":    (("staff", "task"), "Add a task to the end of someone's queue.",
+                 lambda s, c: engine.queue_task(s, _staff(s, c), _task(c))),
+    "unqueue":  (("staff", "task"), "Take a task out of someone's queue.",
+                 lambda s, c: engine.unqueue_task(s, _staff(s, c), _task(c))),
+    "move":     (("staff", "task", "position"), "Move a queued task to a new spot (0 = first).",
+                 lambda s, c: engine.move_task(s, _staff(s, c), _task(c), c["position"])),
+    "overtime": (("staff", "on"), "Switch overtime on or off for this week.",
+                 lambda s, c: engine.set_overtime(s, _staff(s, c), _on(c))),
+    "train":    (("staff",), "Send someone to training this week.",
+                 lambda s, c: engine.start_training(s, _staff(s, c))),
+    "untrain":  (("staff",), "Cancel this week's training.",
+                 lambda s, c: engine.cancel_training(s, _staff(s, c))),
+    "search":   (("task", "on"), "Venue or catering: keep searching past the effort.",
+                 lambda s, c: engine.set_keep_searching(s, _task(c), _on(c))),
+    "choose_option": (("task", "option"), "Book option 1 (cheaper) or 2 (nicer).", _choose),
+    "decide_wedding": (("wedding", "choice"), "Answer postpone or go ahead: postpone or go_ahead.",
+                       _decide),
+    "answer_fix": (("wedding", "pay"), "Answer the fix prompt: pay true or false.", _fix),
+    "end_week": ((), "Play the week.", _end_week),
+}
+ANSWERS = ("choose_option", "decide_wedding", "answer_fix")   # commands that answer a pending decision
+
+
+def apply(state, command):
+    """Run one command. Returns ok, error, events and the new view. On an error the
+    state is exactly as it was."""
+    try:
+        kind = command.get("type")
+        if kind not in COMMANDS:
+            raise ValueError(f"Unknown command {kind!r}.")
+        fields, _help, handler = COMMANDS[kind]
+        missing = [f for f in fields if f not in command]
+        if missing:
+            raise ValueError(f"{kind} needs {', '.join(missing)}.")
+    except (ValueError, AttributeError) as err:
+        return dict(ok=False, error=str(err), events=[], view=view(state))
+    before = copy.deepcopy(state)
+    try:
+        handler(state, command)
+    except (ValueError, TypeError) as err:
+        state.__dict__.update(before.__dict__)
+        return dict(ok=False, error=str(err), events=[], view=view(state))
+    # Picks, postpone answers and fixes answer what the week just played turned up
+    week = before.week - 1 if kind in ANSWERS and before.week > 1 else before.week
+    events = diff_events(before, state, week)
+    state.log.extend(events)
+    return dict(ok=True, error=None, events=events, view=view(state))
+
+
+# --- Events ----------------------------------------------------------------------------
+
+def _event(week, kind, text, **data):
+    return dict(week=week, type=kind, text=text, **data)
+
+
+def _task_name(task_id):
+    return TASK_NAMES.get(task_id, "") if task_id else ""
+
+
+def diff_events(before, after, week):
+    """Work out what happened by comparing the state before and after a command, in the
+    order it happened: the week's work, training, then each wedding's check and day.
+    Every event is tagged with the week it belongs to."""
+    events = []
+    old_tasks = {task_key(t): t for w in before.weddings for t in w.tasks}
+    for wedding in after.weddings:
+        for task in wedding.tasks:
+            key = task_key(task)
+            old = old_tasks[key]
+            if old.done_week is None and task.done_week is not None:
+                late = is_late(task, wedding)
+                events.append(_event(week, "task_done",
+                                     f"{wedding.id}: {task.id} {_task_name(task.id)} finished"
+                                     + (" (late)" if late else ""),
+                                     wedding=wedding.id, task=key, late=late))
+            if key in after.pending_choices and key not in before.pending_choices:
+                offers = "  ".join(f"{i}) {o.stars} stars ${o.price:,.0f}"
+                                   for i, o in enumerate(task.options, 1))
+                events.append(_event(week, "options_ready",
+                                     f"{key} {_task_name(task.id)} has two options: {offers}",
+                                     wedding=wedding.id, task=key))
+            if old.stars is None and task.stars is not None:
+                events.append(_event(week, "option_booked",
+                                     f"Booked {task.stars} stars for ${task.price:,.0f}.",
+                                     wedding=wedding.id, task=key, stars=task.stars,
+                                     price=task.price))
+    for name, staff in after.staff.items():
+        if staff.trainings > before.staff[name].trainings:
+            events.append(_event(week, "training_done",
+                                 f"{name} finished training: speed {max(staff.skills.values()):g}, "
+                                 f"${staff.hourly_rate:g}/h ({staff.trainings}/{MAX_TRAININGS})",
+                                 staff=name))
+    old_weddings = {w.id: w for w in before.weddings}
+    for wedding in after.weddings:
+        events.extend(_wedding_events(week, old_weddings[wedding.id], wedding, before, after))
+    if after.week != before.week:
+        events.append(_event(week, "week_ended", f"Week {week} is over.",
+                             next_week=after.week, season_over=after.week > SEASON_WEEKS))
+    return events
+
+
+def _wedding_events(week, old, wedding, before, after):
+    events = []
+    wid = wedding.id
+    if wedding.postponements > old.postponements:
+        events.append(_event(week, "wedding_postponed",
+                             f"Wedding {wid} moved to week {wedding.wedding_week}.",
+                             wedding=wid, to_week=wedding.wedding_week))
+    if old.status == "planned" and wedding.status == "failed":
+        missing = [t.id for t in wedding.tasks if t.required and t.done_week is None]
+        events.append(_event(week, "wedding_failed",
+                             f"Wedding {wid} FAILED: {', '.join(missing)} not finished. "
+                             f"The client cancels and pays no fee.", wedding=wid, missing=missing))
+    if wid in after.pending_weddings and wid not in before.pending_weddings:
+        missing = [t.id for t in unfinished(wedding, required=False)]
+        events.append(_event(week, "wedding_check",
+                             f"Wedding {wid} is this week, but {', '.join(missing)} aren't "
+                             f"finished. Postpone or go ahead?", wedding=wid, missing=missing))
+    if wedding.day is None:
+        return events
+    if old.day is None:
+        skipped = [t.id for t in unfinished(wedding, required=False)]
+        text = (f"Wedding {wid} went ahead without {', '.join(skipped)}." if skipped
+                else f"Wedding {wid} went ahead with every task done.")
+        events.append(_event(week, "day_started", text, wedding=wid))
+        start, announced, was_pending = 0, False, None
+        answered_before = set()
+    else:
+        start, announced = old.day.segment, old.day.announced
+        was_pending = old.day.pending
+        answered_before = {i for i, p in enumerate(old.day.problems) if p.paid is not None}
+    day = wedding.day
+    last = len(SEGMENTS) - 1 if day.done else day.segment
+    for seg in range(start, last + 1):
+        hour, name, _ = SEGMENTS[seg]
+        if not (seg == start and announced):
+            events.append(_event(week, "day_segment", f"{hour}:00 {name}",
+                                 wedding=wid, hour=hour, segment=name))
+        for i, p in enumerate(day.problems):
+            if p.segment != seg:
+                continue
+            if p.paid is not None and i not in answered_before:
+                if p.paid:
+                    text = f"Paid ${p.fix_cost:,.0f}: " + ("fixed." if p.fixed else "the fix didn't work.")
+                else:
+                    text = "Left unfixed."
+                events.append(_event(week, "fix_result", text, wedding=wid, task=p.task_id,
+                                     paid=p.paid, fixed=p.fixed, cost=p.fix_cost if p.paid else 0))
+            if p is day.pending and (was_pending is None or old.day.problems.index(was_pending) != i):
+                events.append(_event(week, "problem",
+                                     f"Problem with {p.task_id} {_task_name(p.task_id)}: "
+                                     f"{describe_problem(p)}", wedding=wid, task=p.task_id,
+                                     fix_cost=p.fix_cost, fix_chance=p.fix_chance))
+    if day.done and not (old.day and old.day.done):
+        score = happiness(wedding)
+        events.append(_event(week, "day_over",
+                             f"Wedding {wid} is over. Happiness {score['total']:g} ({score['label']}).",
+                             wedding=wid, happiness=score["total"], label=score["label"]))
+    return events
+
+
+# --- View ------------------------------------------------------------------------------
+
+def task_status(state, task, wedding):
+    """done, late, risk, ok, wait (dependencies not done) or closed (never finished)."""
+    due = due_week(task, wedding)
+    if task.closed:
+        return "closed"
+    if task.done_week is not None:
+        return "late" if task.done_week > due else "done"
+    if state.week > due:
+        return "late"
+    if not is_ready(task, wedding):
+        return "wait"
+    if due - state.week < AT_RISK_WEEKS:
+        return "risk"
+    return "ok"
+
+
+def _task_view(state, task, wedding):
+    return dict(
+        key=task_key(task), wedding=wedding.id, id=task.id, name=_task_name(task.id),
+        skill=task.skill, required=task.required, hours_left=round(task.effort_left, 2),
+        due_week=due_week(task, wedding), done_week=task.done_week,
+        status=task_status(state, task, wedding), ready=is_ready(task, wedding),
+        waiting_on=[d for d in task.depends_on
+                    if next(t for t in wedding.tasks if t.id == d).done_week is None]
+        if not task.done_week else [],
+        assigned=task.assigned[0] if task.assigned else None,
+        has_options=task.has_options, stars=task.stars, price=task.price,
+        keep_searching=task.keep_searching, extra_search=task.extra_search,
+        search_cap=SEARCH_CAP_HOURS if task.has_options else None,
+        options=[dict(number=i, stars=o.stars, price=o.price)
+                 for i, o in enumerate(task.options, 1)],
+    )
+
+
+def _happiness_view(wedding):
+    if wedding.status == "planned" or (wedding.status == "held" and not wedding.day.done):
+        return None
+    score = happiness(wedding)
+    return dict(score, max=happiness_max(wedding))
+
+
+def _day_view(state, wedding):
+    day = wedding.day
+    if day is None:
+        return None
+    segments = []
+    for i, (hour, name, linked) in enumerate(SEGMENTS):
+        if day.done or i < day.segment:
+            when = "played"
+        elif i == day.segment:
+            when = "now"
+        else:
+            when = "upcoming"
+        problems = [dict(task=p.task_id, name=_task_name(p.task_id), text=describe_problem(p),
+                         fix_cost=p.fix_cost, fix_chance=p.fix_chance, paid=p.paid, fixed=p.fixed)
+                    for p in day.problems if p.segment == i and (p.paid is not None or p is day.pending)]
+        segments.append(dict(hour=hour, name=name, state=when, problems=problems))
+    spent = sum(p.fix_cost for p in day.problems if p.paid)
+    return dict(done=day.done, segments=segments, fix_spent=spent)
+
+
+def _wedding_view(state, wedding):
+    amount, share = profit(wedding)
+    tasks = [_task_view(state, t, wedding) for t in wedding.tasks]
+    statuses = {t["status"] for t in tasks}
+    if wedding.status != "planned":
+        badge = wedding.status
+    elif "late" in statuses:
+        badge = "late"
+    elif "risk" in statuses:
+        badge = "risk"
+    else:
+        badge = "ok"
+    booked = {t.skill: dict(stars=t.stars, price=t.price) for t in wedding.tasks
+              if t.has_options and t.stars is not None}
+    return dict(
+        id=wedding.id, status=wedding.status, badge=badge, wedding_week=wedding.wedding_week,
+        planned_week=wedding.planned_week, weeks_to_go=wedding.wedding_week - state.week,
+        guests=wedding.guests, fee=wedding.fee, spent=round(wedding.spent, 2),
+        profit=round(amount, 2), profit_share=share, postponements=wedding.postponements,
+        postponements_left=MAX_POSTPONEMENTS - wedding.postponements,
+        tasks_done=sum(t.done_week is not None for t in wedding.tasks),
+        tasks_total=len(wedding.tasks), booked=booked, tasks=tasks,
+        happiness=_happiness_view(wedding), day=_day_view(state, wedding),
+    )
+
+
+def _pending_view(state):
+    """Every decision the player owes before the next week, in the order to ask them."""
+    pending = []
+    for key in state.pending_choices:
+        wedding, task = find_task(state, key)
+        pending.append(dict(type="choose_option", wedding=wedding.id, task=key,
+                            name=_task_name(task.id),
+                            options=[dict(number=i, stars=o.stars, price=o.price)
+                                     for i, o in enumerate(task.options, 1)]))
+    for wid in state.pending_weddings:
+        wedding = engine.find_wedding(state, wid)
+        pending.append(dict(type="decide_wedding", wedding=wid,
+                            missing=[dict(task=t.id, name=_task_name(t.id),
+                                          hours_left=round(t.effort_left, 2))
+                                     for t in unfinished(wedding, required=False)],
+                            postpone_cost=postpone_cost(wedding),
+                            postpone_happiness=POSTPONE_HAPPINESS,
+                            postpone_to_week=wedding.wedding_week + 1,
+                            postponements_left=MAX_POSTPONEMENTS - wedding.postponements))
+    for wid in state.pending_fixes:
+        wedding = engine.find_wedding(state, wid)
+        p = wedding.day.pending
+        pending.append(dict(type="answer_fix", wedding=wid, task=p.task_id,
+                            name=_task_name(p.task_id), text=describe_problem(p),
+                            hour=p.hour, fix_cost=p.fix_cost, fix_chance=p.fix_chance))
+    return pending
+
+
+def view(state):
+    """Everything the screens show, as plain data."""
+    weddings = [_wedding_view(state, w) for w in state.weddings]
+    pending = _pending_view(state)
+    over = state.week > SEASON_WEEKS
+    fees = sum(w.fee for w in state.weddings)
+    total_profit = sum(w["profit"] for w in weddings)
+    scores = [w["happiness"]["total"] for w in weddings if w["happiness"]]
+    staff = []
+    for name, s in state.staff.items():
+        staff.append(dict(name=name, speed=max(s.skills.values()), rate=s.hourly_rate,
+                          trainings=s.trainings, max_trainings=MAX_TRAININGS,
+                          overtime=name in state.overtime, training=name in state.training,
+                          queue=list(state.queues.get(name, []))))
+    return dict(
+        week=state.week, season_weeks=SEASON_WEEKS, season_over=over, seed=state.seed,
+        weeks=[dict(week=n, past=n < state.week, now=n == state.week,
+                    weddings=[w.id for w in state.weddings if w.wedding_week == n])
+               for n in range(1, SEASON_WEEKS + 1)],
+        totals=dict(spent=round(sum(w.spent for w in state.weddings), 2), fees=fees,
+                    profit=round(total_profit, 2), profit_share=total_profit / fees if fees else 0,
+                    weddings_held=sum(w.status == "held" for w in state.weddings),
+                    weddings_failed=sum(w.status == "failed" for w in state.weddings),
+                    weddings_total=len(state.weddings),
+                    postponements=sum(w.postponements for w in state.weddings),
+                    average_happiness=sum(scores) / len(scores) if scores else None),
+        weddings=weddings, staff=staff, pending=pending,
+        can_end_week=not pending and not over,
+        last_week=[e for e in state.log if e["week"] == state.week - 1],
+    )

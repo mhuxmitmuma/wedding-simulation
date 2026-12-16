@@ -87,3 +87,4 @@ class GameState:
     pending_choices: list[str] = field(default_factory=list)  # task keys waiting for the player to pick an option
     pending_weddings: list[str] = field(default_factory=list) # wedding ids waiting on postpone or go ahead
     pending_fixes: list[str] = field(default_factory=list)    # wedding ids whose day waits on a fix prompt
+    log: list[dict] = field(default_factory=list)            # every event so far, oldest first (see sim/game.py)

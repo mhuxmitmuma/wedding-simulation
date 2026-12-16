@@ -114,6 +114,9 @@ HAPPINESS_LABELS = [            # lowest score for each label, highest first
     (0, "Disappointed"),
 ]
 
+# --- Screens (what the web page and terminal show) ----------------------------------
+AT_RISK_WEEKS = 1               # unfinished and due within this many weeks shows "At risk" (1 = due this week)
+
 # --- Tasks -----------------------------------------------------------------------
 # id, name, skill, effort range, depends on, lead weeks, required
 # Required tasks must be finished by the wedding or it fails. Lead = due this many weeks
