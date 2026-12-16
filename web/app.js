@@ -58,7 +58,7 @@ function send(command, from) {
     return false;
   }
   v = result.view;
-  for (const e of result.events) if (e.type === "day_over") ui.cards.push(e.wedding);
+  for (const e of result.events) if (e.type === "day_over" || e.type === "wedding_failed") ui.cards.push(e.wedding);
   if (command.type === "end_week") ui.deferred = false;
   render();
   return true;
@@ -126,14 +126,19 @@ function drawDashboard() {
     $("p-" + tab).hidden = !on;
   }
   if (ui.tab === "gantt") drawGantt();
+  $("gantt-hours").textContent = v.rules.base_hours;
 
   $("weddings").innerHTML = v.weddings.map(drawWeddingCard).join("");
   drawTasks();
   $("staff").innerHTML = v.staff.map(drawPerson).join("");
   $("log-h").textContent = v.week > 1 ? `Week ${v.week - 1}` : "Last week";
   $("log").innerHTML = v.last_week.filter(e => e.type !== "week_ended").map(e => `<li>${icon(EVENT_ICONS[e.type] || "note")}
-    ${e.wedding ? wed(e.wedding) : ""}<span>${esc(e.text)}</span></li>`).join("") || `<li class="muted">Nothing yet. Queue some tasks, then end the week.</li>`;
+    ${e.wedding ? wed(e.wedding) : ""}<span>${esc(logText(e))}</span></li>`).join("") || `<li class="muted">Nothing yet. Queue some tasks, then end the week.</li>`;
 }
+
+// The wedding chip already shows the letter, so drop a leading "A: " from the event text.
+const logText = e => e.wedding && e.text.startsWith(e.wedding + ": ") ? e.text.slice(e.wedding.length + 2) : e.text;
+const times = n => n === 1 ? "once" : `up to ${n} times`;
 
 function drawWeddingCard(w) {
   const venue = w.booked.venue ? `${w.booked.venue.stars} stars, ${money(w.booked.venue.price)}` : "Not booked";
@@ -212,12 +217,19 @@ function drawTaskRow(t) {
   // Rush shows once someone is assigned, since its price is their rate.
   if (open && t.rush.available) {
     levers.push(`<button class="small quiet" data-cmd='${attr({ type: "rush", task: t.key })}'
-      title="Halves the hours left. You pay double ${esc(t.assigned)}'s rate for the hours saved, charged now. Once per task.">Rush · −${num(t.rush.hours_cut)} h for ${money(t.rush.cost)}</button>`);
+      title="Cuts ${pct(v.rules.rush_time_cut)} of the hours left. You pay ${num(v.rules.rush_pay_mult)}× ${esc(t.assigned)}'s rate for the hours saved, charged now. You can rush a task ${times(v.rules.rushes_per_task)}.">Rush · −${num(t.rush.hours_cut)} h for ${money(t.rush.cost)}</button>`);
   }
-  let search = "";
+  let search = "", searchNote = "";
   if (t.has_options && open) {
-    search = `<button class="small quiet" aria-pressed="${t.keep_searching}" data-cmd='${attr({ type: "search", task: t.key, on: !t.keep_searching })}'
-      title="Keep working past the effort to find better options, up to ${t.search_cap} extra hours">Keep searching${t.extra_search ? ` (+${num(t.extra_search)} h)` : ""}</button>`;
+    // A switch like Overtime, plus what the extra hours have bought so far.
+    const gained = `${num(t.extra_search)} of ${num(t.search_cap)} extra hours · nicer option +${num(t.search_stars)} star${t.search_stars === 1 ? "" : "s"} so far (up to +${num(t.search_star_cap)})`;
+    const progress = t.keep_searching
+      ? `${gained}. Extra hours are paid and can make the task late.`
+      : t.extra_search ? `Stopped: ${gained}. It finishes the next time it's worked.` : "";
+    search = `<button class="toggle ${t.keep_searching ? "on" : ""}" role="switch" aria-checked="${t.keep_searching}"
+      data-cmd='${attr({ type: "search", task: t.key, on: !t.keep_searching })}'
+      title="On: keep working after the hours run out, up to ${num(t.search_cap)} more hours, to raise the nicer option by up to ${num(t.search_star_cap)} star. Off: finish as soon as the hours run out."><i></i>Search longer</button>`;
+    searchNote = progress ? `<small class="search-note">${esc(progress)}</small>` : "";
   }
   const who = open
     ? `<select data-act="assign" data-task="${esc(t.key)}" data-was="${esc(t.assigned || "")}" aria-label="Who works on ${esc(t.id)} ${esc(t.name)}">
@@ -226,7 +238,7 @@ function drawTaskRow(t) {
   const lateBy = t.status === "late" && !t.done_week ? ` · ${v.week - t.due_week} wk` : "";
   return `<tr>
     <td class="task" data-l="Task"><b>${esc(t.id)} ${esc(t.name)}</b>${t.required ? ` <span class="req">${icon("star")}Required</span>` : ""}
-      ${notes.length ? `<small>${esc(notes.join(" · "))}</small>` : ""}${search || levers.length ? `<div class="levers">${search}${levers.join("")}</div>` : ""}</td>
+      ${notes.length ? `<small>${esc(notes.join(" · "))}</small>` : ""}${search || levers.length ? `<div class="levers">${search}${levers.join("")}${searchNote}</div>` : ""}</td>
     <td data-l="Skill">${skillName(t.skill)}</td>
     <td class="num" data-l="Hours left">${t.done_week ? "—" : num(t.hours_left) + " h"}</td>
     <td class="num" data-l="Due">Week ${t.due_week}</td>
@@ -354,7 +366,7 @@ function drawDialog(screen) {
   overlay.classList.toggle("show", !!html);
   box.className = `dialog ${wid || ""}`;
   box.innerHTML = html;
-  if (html && !wasOpen) box.querySelector("button.primary, button")?.focus();
+  if (html && !wasOpen) (box.querySelector("button.primary:not([disabled])") || box.querySelector("button:not([disabled])"))?.focus();
 }
 
 function drawPending(p) {
@@ -390,12 +402,12 @@ function drawPending(p) {
         <div class="option">
           <h3>Postpone one week</h3>
           <div class="price num">${money(p.postpone_cost)}</div>
-          <ul><li>Moves the wedding to week ${p.postpone_to_week}</li><li>${p.postpone_happiness} happiness</li><li>Postponements left: ${p.postponements_left}</li></ul>
+          <ul><li>Moves the wedding to week ${p.postpone_to_week}</li><li>${p.postpone_happiness} happiness</li><li>Tasks finished in the extra week count as late (${pct(v.rules.late_points_share)} of their points)</li><li>Postponements left: ${p.postponements_left}</li></ul>
           <button ${p.postponements_left > 0 ? "" : "disabled"} data-cmd='${attr({ type: "decide_wedding", wedding: p.wedding, choice: "postpone" })}'>Postpone</button>
         </div>
         <div class="option pick">
           <h3>Go ahead</h3>
-          <ul><li>${p.missing.length} unfinished task${p.missing.length === 1 ? "" : "s"}</li><li>Each one causes a problem on the day</li><li>Late tasks score half points</li></ul>
+          <ul><li>${p.missing.length} unfinished task${p.missing.length === 1 ? "" : "s"}</li><li>Each one causes a problem on the day</li><li>Unfinished tasks score no on-time points</li></ul>
           <button class="primary" data-cmd='${attr({ type: "decide_wedding", wedding: p.wedding, choice: "go_ahead" })}'>Hold the wedding</button>
         </div>
       </div>
@@ -405,7 +417,7 @@ function drawPending(p) {
     const pen = w.day.penalties;
     return `${waiting}${wed(p.wedding, `${p.wedding} · Week ${w.wedding_week} · ${w.guests} guests`)}
       <h2 id="dialog-h" style="margin-top:10px">Wedding ${esc(p.wedding)}'s day</h2>
-      <p>${daySummaryLine(w.day)} Every problem comes from a planning gap, named below.</p>
+      <p>${daySummaryLine(w.day)} Each problem names its cause below.</p>
       ${drawDayTimeline(w.day)}
       <h3>Decision ${p.decision_number} of ${p.decisions} · ${p.hour}:00 ${esc(p.name)}</h3>
       <p>${esc(p.text)} <span class="muted">${esc(p.because)}</span></p>
@@ -413,7 +425,7 @@ function drawPending(p) {
         <div class="option pick">
           <h3>Pay to fix it</h3>
           <div class="price num">${money(p.fix_cost)}</div>
-          <ul><li>${pct(p.fix_chance)} chance it works</li><li>A fixed problem costs ${pen.fixed} happiness point${pen.fixed === 1 ? "" : "s"}</li></ul>
+          <ul><li>${pct(p.fix_chance)} chance it works</li><li>A fixed problem costs ${pen.fixed} happiness point${pen.fixed === 1 ? "" : "s"}</li><li>If the fix fails, you still pay and it costs ${pen.unfixed} points, as if left unfixed</li></ul>
           <button class="primary" data-cmd='${attr({ type: "answer_fix", wedding: p.wedding, pay: true })}'>Pay ${money(p.fix_cost)}</button>
         </div>
         <div class="option">
@@ -465,7 +477,7 @@ function drawInquiry(p, waiting, later) {
   const width = h => `${(h / b.capacity / scale) * 100}%`;
   return `${waiting}${wed(p.wedding, `${p.wedding} · Week ${p.wedding_week} · ${p.outdoor ? "outdoor" : "indoor"}`)}
     <h2 id="dialog-h" style="margin-top:10px">A new client wants a wedding in week ${p.wedding_week}</h2>
-    <p>${p.guests} guests, ${p.weeks_to_go} weeks from now. Accepting adds all 12 tasks, and the first one is due in week ${p.first_due_week}. Declining costs nothing.</p>
+    <p>${p.guests} guests, ${p.weeks_to_go} weeks from now. Accepting adds all ${v.rules.tasks_per_wedding} tasks, and the first one is due in week ${p.first_due_week}. Declining costs nothing.</p>
     <div class="capacity">
       <div class="row"><b style="flex:1">Can your team take it on?</b><span class="badge ${cls}">${icon(ic)}${word}</span></div>
       <p class="muted">Busiest stretch: the work due by week ${b.week} would take ${num(b.current + b.added)} of the ${num(b.capacity)} hours your team has until then (${pct(b.share)}). Without this wedding it's ${pct(b.share_without)}.</p>
@@ -508,7 +520,7 @@ function drawTierOptions(task, tiers, current, locked = false, suggest = false) 
 function drawExtras(w) {
   const covers = w.risks.map(r => {
     const what = r.odds == null
-      ? "Halves the price of fixing task problems on the day."
+      ? `Fixing task problems on the day costs ${pct(v.rules.vendor_fix_mult)} of the usual price.`
       : `${pct(r.odds)} chance at ${r.hour}:00. Without cover, fixing costs ${money(r.fix_cost)} and works ${pct(r.fix_chance)} of the time.`;
     const action = r.bought ? badge("done").replace("Done", "Bought")
       : `<button class="small" data-cmd='${attr({ type: "buy_risk", wedding: w.id, risk: r.risk })}'>Buy ${esc(r.cover)} · ${money(r.price)}</button>`;
@@ -525,7 +537,7 @@ function drawExtras(w) {
 function drawHappiness(w) {
   const h = w.happiness, max = h.max;
   const parts = [
-    ["Tasks finished on time", h.on_time, max.on_time, "Required 4 points, optional 3, late tasks half"],
+    ["Tasks finished on time", h.on_time, max.on_time, `Required ${v.rules.required_points} points, optional ${v.rules.optional_points}, late tasks ${pct(v.rules.late_points_share)}`],
     ["Venue and food quality", h.quality, max.quality, "From the stars you booked"],
     ["Look and feel", h.look, max.look, "Decor and music tiers"],
     ["Day ran smoothly", h.day, max.day, "Problems on the day take points off"],
@@ -560,7 +572,7 @@ function drawHappiness(w) {
       <section class="panel">
         <header><h2>Wedding ${esc(w.id)} money</h2></header>
         <table class="money"><tbody>
-          <tr><td>Fee from the couple</td><td>${money(w.status === "failed" ? 0 : w.fee)}</td></tr>
+          <tr><td>Fee from the couple</td><td>${money(w.fee_earned)}</td></tr>
           <tr><td>Everything spent on this wedding</td><td>${money(-w.spent)}</td></tr>
           <tr class="total"><td>Profit</td><td>${money(w.profit)} (${pct(w.profit_share)})</td></tr>
         </tbody></table>
@@ -581,7 +593,7 @@ function drawSeason() {
         ${v.offers.length ? `<p class="muted" style="margin:6px 0 0">Client offers: ${v.offers.map(o => `wedding ${esc(o.wedding)} ${o.status}`).join(", ")}</p>` : ""}
         <h1 style="margin:8px 0 14px">${esc(title)}</h1>
         <div class="stats">
-          <div class="stat"><b class="big num">${money(t.profit)}</b><span>Season profit, ${pct(t.profit_share)} of fees</span></div>
+          <div class="stat"><b class="big num">${money(t.profit)}</b><span>Season profit, ${pct(t.profit_share)} of fees earned</span></div>
           <div class="stat"><b class="big num">${avg == null ? "—" : num(avg)}</b><span>Average happiness</span></div>
           <div class="stat"><b class="big num">${t.postponements}</b><span>Postponements</span></div>
         </div>
@@ -598,8 +610,8 @@ function drawSeason() {
           <thead><tr><th>Wedding</th><th>Week</th><th>Guests</th><th>Fee</th><th>Costs</th><th>Profit</th></tr></thead>
           <tbody>${v.weddings.map(w => `
             <tr><td data-l="Wedding">${wed(w.id)} ${w.status === "failed" ? badge("failed") : ""}</td><td class="num" data-l="Week">${w.wedding_week}</td><td class="num" data-l="Guests">${w.guests}</td>
-            <td class="num" data-l="Fee">${money(w.status === "failed" ? 0 : w.fee)}</td><td class="num" data-l="Costs">${money(w.spent)}</td><td class="num" data-l="Profit"><b>${money(w.profit)}</b></td></tr>`).join("")}
-            <tr><td><b>Season</b></td><td></td><td class="num">${v.weddings.reduce((a, w) => a + w.guests, 0)}</td><td class="num">${money(t.fees)}</td><td class="num">${money(t.spent)}</td><td class="num"><b>${money(t.profit)}</b></td></tr>
+            <td class="num" data-l="Fee">${money(w.fee_earned)}</td><td class="num" data-l="Costs">${money(w.spent)}</td><td class="num" data-l="Profit"><b>${money(w.profit)}</b></td></tr>`).join("")}
+            <tr><td><b>Season</b></td><td></td><td class="num">${v.weddings.reduce((a, w) => a + w.guests, 0)}</td><td class="num">${money(t.fees_earned)}</td><td class="num">${money(t.spent)}</td><td class="num"><b>${money(t.profit)}</b></td></tr>
           </tbody>
         </table></div>
       </section>

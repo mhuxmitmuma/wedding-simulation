@@ -21,8 +21,21 @@ from sim.engine import (due_week, find_task, happiness, happiness_max, is_late, 
                         offered_inquiries)
 from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, MAX_TRAININGS, TASKS,
                            MAX_POSTPONEMENTS, POSTPONE_HAPPINESS, SEGMENTS, AT_RISK_WEEKS,
-                           RISKS, BACKUP_VENDORS, TIER_PRICES, LOOK_POINTS,
-                           FIXED_PROBLEM_PENALTY, UNFIXED_PROBLEM_PENALTY, STAFF_HANDLED_PENALTY)
+                           RISKS, BACKUP_VENDORS, BACKUP_VENDOR_FIX_MULT, TIER_PRICES, LOOK_POINTS,
+                           FIXED_PROBLEM_PENALTY, UNFIXED_PROBLEM_PENALTY, STAFF_HANDLED_PENALTY,
+                           RUSH_TIME_CUT, RUSH_PAY_MULT, RUSHES_PER_TASK, REQUIRED_ON_TIME_POINTS,
+                           OPTIONAL_ON_TIME_POINTS, LATE_POINTS_SHARE, BASE_HOURS,
+                           RISK_RAMP_START_WEEKS, QUALITY_POINTS_PER_STAR, SEARCH_BONUS_MAX)
+
+# Tuning numbers the screens quote in their labels, so the words follow scenarios.py.
+RULES = dict(
+    rush_time_cut=RUSH_TIME_CUT, rush_pay_mult=RUSH_PAY_MULT, rushes_per_task=RUSHES_PER_TASK,
+    required_points=REQUIRED_ON_TIME_POINTS, optional_points=OPTIONAL_ON_TIME_POINTS,
+    late_points_share=LATE_POINTS_SHARE, quality_points_per_star=QUALITY_POINTS_PER_STAR,
+    tasks_per_wedding=len(TASKS), base_hours=BASE_HOURS, risk_ramp_weeks=RISK_RAMP_START_WEEKS,
+    fixed_penalty=FIXED_PROBLEM_PENALTY, unfixed_penalty=UNFIXED_PROBLEM_PENALTY,
+    staff_penalty=STAFF_HANDLED_PENALTY, vendor_fix_mult=BACKUP_VENDOR_FIX_MULT,
+)
 
 
 def new_game(seed=1, inquiries=True):
@@ -118,8 +131,8 @@ COMMANDS = {
                        _inquiry),
     "end_week": ((), "Play the week.", _end_week),
 }
+# Commands that answer a pending decision (set_tier too, but only when its task waits on a tier)
 ANSWERS = ("choose_option", "decide_wedding", "answer_fix", "answer_inquiry")
-# set_tier answers a pending decision only when its task is waiting on a tier   # commands that answer a pending decision
 
 
 def apply(state, command):
@@ -197,10 +210,9 @@ def diff_events(before, after, week):
                                      + (" (late)" if late else ""),
                                      wedding=wedding.id, task=key, late=late))
             if key in after.pending_choices and key not in before.pending_choices:
-                offers = "  ".join(f"{i}) {o.stars} stars ${o.price:,.0f}"
-                                   for i, o in enumerate(task.options, 1))
                 events.append(_event(week, "options_ready",
-                                     f"{key} {_task_name(task.id)} has two options: {offers}",
+                                     f"{key} {_task_name(task.id)} has two options: "
+                                     f"{engine.format_options(task)}",
                                      wedding=wedding.id, task=key))
             if key in after.pending_tiers and key not in before.pending_tiers:
                 events.append(_event(week, "tier_needed",
@@ -352,6 +364,8 @@ def _task_view(state, task, wedding):
         has_options=task.has_options, stars=task.stars, price=task.price,
         keep_searching=task.keep_searching, extra_search=task.extra_search,
         search_cap=SEARCH_CAP_HOURS if task.has_options else None,
+        search_stars=round(engine.search_bonus(task.extra_search), 3) if task.has_options else None,
+        search_star_cap=SEARCH_BONUS_MAX if task.has_options else None,
         options=[dict(number=i, stars=o.stars, price=o.price)
                  for i, o in enumerate(task.options, 1)],
         has_tiers=task.has_tiers, tier=task.tier,
@@ -437,7 +451,8 @@ def _wedding_view(state, wedding):
     return dict(
         id=wedding.id, status=wedding.status, badge=badge, wedding_week=wedding.wedding_week,
         planned_week=wedding.planned_week, weeks_to_go=wedding.wedding_week - state.week,
-        guests=wedding.guests, fee=wedding.fee, spent=round(wedding.spent, 2),
+        guests=wedding.guests, fee=wedding.fee, fee_earned=engine.fee_earned(wedding),
+        spent=round(wedding.spent, 2),
         profit=round(amount, 2), profit_share=share, postponements=wedding.postponements,
         postponements_left=MAX_POSTPONEMENTS - wedding.postponements,
         tasks_done=sum(t.done_week is not None for t in wedding.tasks),
@@ -514,6 +529,7 @@ def view(state):
     pending = _pending_view(state)
     over = season_over(state)
     fees = sum(w.fee for w in state.weddings)
+    earned = sum(engine.fee_earned(w) for w in state.weddings)
     total_profit = sum(w["profit"] for w in weddings)
     scores = [w["happiness"]["total"] for w in weddings if w["happiness"]]
     staff = []
@@ -532,7 +548,8 @@ def view(state):
                     weddings=[w.id for w in state.weddings if w.wedding_week == n])
                for n in range(1, SEASON_WEEKS + 1)],
         totals=dict(spent=round(sum(w.spent for w in state.weddings), 2), fees=fees,
-                    profit=round(total_profit, 2), profit_share=total_profit / fees if fees else 0,
+                    fees_earned=earned, profit=round(total_profit, 2),
+                    profit_share=total_profit / earned if earned else 0,
                     weddings_held=sum(w.status == "held" for w in state.weddings),
                     weddings_failed=sum(w.status == "failed" for w in state.weddings),
                     weddings_total=len(state.weddings),
@@ -542,6 +559,7 @@ def view(state):
         can_end_week=not pending and not over,
         last_week=[e for e in state.log if e["week"] == state.week - 1],
         gantt=gantt_view(state),
+        rules=RULES,
     )
 
 

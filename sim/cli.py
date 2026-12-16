@@ -5,7 +5,8 @@ Run from the repo root with:  python -m sim.cli
 """
 from sim.game import new_game, apply, view
 from sim.scenarios import (OVERTIME_MAX_HOURS, OVERTIME_PAY_MULT, TRAINING_SPEED_GAIN,
-                           TRAINING_RATE_RAISE, MAX_POSTPONEMENTS)
+                           TRAINING_RATE_RAISE, MAX_POSTPONEMENTS, RUSH_TIME_CUT, RUSH_PAY_MULT,
+                           RUSHES_PER_TASK, RISK_RAMP_START_WEEKS)
 from sim.engine import SEARCH_CAP_HOURS
 
 STATUS_WORDS = {"done": "done", "late": "late", "risk": "at risk", "ok": "on track",
@@ -63,11 +64,12 @@ def print_status(v):
     print("  * required: the wedding fails if it isn't finished by the wedding")
     if v["season_over"]:
         t = v["totals"]
-        print(f"Season profit: ${t['profit']:,.0f} ({t['profit_share']:.0%} of fees)")
+        print(f"Season profit: ${t['profit']:,.0f} ({t['profit_share']:.0%} of fees earned)")
         if t["average_happiness"] is not None:
             print(f"Average happiness: {t['average_happiness']:.1f}")
 
 
+RUSH_LIMIT = "once" if RUSHES_PER_TASK == 1 else f"up to {RUSHES_PER_TASK} times"
 HELP = f"""Commands:
   queue <staff> <task>    add a task to the end of someone's queue, e.g. queue Sam A:T1
   unqueue <staff> <task>  take it out of their queue
@@ -78,9 +80,9 @@ HELP = f"""Commands:
   train <staff>           send someone to training this week: no work, +{TRAINING_SPEED_GAIN:g} speed, +${TRAINING_RATE_RAISE:g}/h
   untrain <staff>         cancel this week's training
   buy <wedding> <risk>    buy cover, e.g. buy A rain (rain, dj, officiant, vendors); prices rise
-                          from 4 weeks before the wedding
-  rush <task>             halve a queued task's hours left; the hours saved cost double
-                          the assigned person's rate, paid now (once per task)
+                          from {RISK_RAMP_START_WEEKS} weeks before the wedding
+  rush <task>             cut {RUSH_TIME_CUT:.0%} of a queued task's hours left; the hours saved cost
+                          {RUSH_PAY_MULT:g}x the assigned person's rate, paid now ({RUSH_LIMIT} per task)
   tier <task> <tier>      decor (T7) or music (T8): Budget, Standard or Premium, e.g. tier A:T7 Premium
   next                    play the week
   quit                    stop"""
@@ -140,7 +142,7 @@ def handle(state, line, ask=input):
     if not result["ok"]:
         print(result["error"])
         return True
-    if command["type"] in ("buy_risk", "set_tier"):
+    if command["type"] in ("buy_risk", "set_tier", "rush"):
         print_events(result["events"])
     if command["type"] == "end_week":
         shown = [e for e in result["events"] if e["type"] != "week_ended"]
@@ -254,16 +256,18 @@ def print_card(w):
 def main():
     state = new_game()
     print(HELP)
-    while not view(state)["season_over"]:
-        print_status(view(state))
+    while True:
+        status = view(state)
+        if status["season_over"]:
+            print_status(status)
+            break
+        print_status(status)
         try:
             line = input("> ")
         except EOFError:
             break
         if not handle(state, line):
             break
-    else:
-        print_status(view(state))
 
 
 if __name__ == "__main__":
