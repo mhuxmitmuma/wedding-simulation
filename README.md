@@ -17,7 +17,8 @@ double-clicking `web/index.html` won't load the engine. Edits to `sim/` show up 
 The first load downloads Pyodide (a few megabytes) from the jsDelivr CDN, so it needs internet.
 
 **Online**: every merge to main runs the tests and publishes the game to GitHub Pages
-(`.github/workflows/pages.yml`). One-time setup: Settings > Pages > Source: GitHub Actions.
+(`.github/workflows/pages.yml`). One-time setup: Settings > Pages > Source: GitHub Actions. The empty `.nojekyll` file keeps
+GitHub's Jekyll step from hiding `sim/__init__.py` (Jekyll drops files starting with `_`).
 
 ## Play in the terminal
 
