@@ -25,7 +25,7 @@ from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, MAX_TRAININGS,
                            FIXED_PROBLEM_PENALTY, UNFIXED_PROBLEM_PENALTY, STAFF_HANDLED_PENALTY,
                            RUSH_TIME_CUT, RUSH_PAY_MULT, RUSHES_PER_TASK, REQUIRED_ON_TIME_POINTS,
                            OPTIONAL_ON_TIME_POINTS, LATE_POINTS_SHARE, BASE_HOURS,
-                           RISK_RAMP_START_WEEKS, QUALITY_POINTS_PER_STAR)
+                           RISK_RAMP_START_WEEKS, QUALITY_POINTS_PER_STAR, SEARCH_BONUS_MAX)
 
 # Tuning numbers the screens quote in their labels, so the words follow scenarios.py.
 RULES = dict(
@@ -364,6 +364,8 @@ def _task_view(state, task, wedding):
         has_options=task.has_options, stars=task.stars, price=task.price,
         keep_searching=task.keep_searching, extra_search=task.extra_search,
         search_cap=SEARCH_CAP_HOURS if task.has_options else None,
+        search_stars=round(engine.search_bonus(task.extra_search), 3) if task.has_options else None,
+        search_star_cap=SEARCH_BONUS_MAX if task.has_options else None,
         options=[dict(number=i, stars=o.stars, price=o.price)
                  for i, o in enumerate(task.options, 1)],
         has_tiers=task.has_tiers, tier=task.tier,

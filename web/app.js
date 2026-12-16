@@ -219,10 +219,17 @@ function drawTaskRow(t) {
     levers.push(`<button class="small quiet" data-cmd='${attr({ type: "rush", task: t.key })}'
       title="Cuts ${pct(v.rules.rush_time_cut)} of the hours left. You pay ${num(v.rules.rush_pay_mult)}× ${esc(t.assigned)}'s rate for the hours saved, charged now. You can rush a task ${times(v.rules.rushes_per_task)}.">Rush · −${num(t.rush.hours_cut)} h for ${money(t.rush.cost)}</button>`);
   }
-  let search = "";
+  let search = "", searchNote = "";
   if (t.has_options && open) {
-    search = `<button class="small quiet" aria-pressed="${t.keep_searching}" data-cmd='${attr({ type: "search", task: t.key, on: !t.keep_searching })}'
-      title="Keep working past the effort to find better options, up to ${t.search_cap} extra hours">Keep searching${t.extra_search ? ` (+${num(t.extra_search)} h)` : ""}</button>`;
+    // A switch like Overtime, plus what the extra hours have bought so far.
+    const gained = `${num(t.extra_search)} of ${num(t.search_cap)} extra hours · nicer option +${num(t.search_stars)} star${t.search_stars === 1 ? "" : "s"} so far (up to +${num(t.search_star_cap)})`;
+    const progress = t.keep_searching
+      ? `${gained}. Extra hours are paid and can make the task late.`
+      : t.extra_search ? `Stopped: ${gained}. It finishes the next time it's worked.` : "";
+    search = `<button class="toggle ${t.keep_searching ? "on" : ""}" role="switch" aria-checked="${t.keep_searching}"
+      data-cmd='${attr({ type: "search", task: t.key, on: !t.keep_searching })}'
+      title="On: keep working after the hours run out, up to ${num(t.search_cap)} more hours, to raise the nicer option by up to ${num(t.search_star_cap)} star. Off: finish as soon as the hours run out."><i></i>Search longer</button>`;
+    searchNote = progress ? `<small class="search-note">${esc(progress)}</small>` : "";
   }
   const who = open
     ? `<select data-act="assign" data-task="${esc(t.key)}" data-was="${esc(t.assigned || "")}" aria-label="Who works on ${esc(t.id)} ${esc(t.name)}">
@@ -231,7 +238,7 @@ function drawTaskRow(t) {
   const lateBy = t.status === "late" && !t.done_week ? ` · ${v.week - t.due_week} wk` : "";
   return `<tr>
     <td class="task" data-l="Task"><b>${esc(t.id)} ${esc(t.name)}</b>${t.required ? ` <span class="req">${icon("star")}Required</span>` : ""}
-      ${notes.length ? `<small>${esc(notes.join(" · "))}</small>` : ""}${search || levers.length ? `<div class="levers">${search}${levers.join("")}</div>` : ""}</td>
+      ${notes.length ? `<small>${esc(notes.join(" · "))}</small>` : ""}${search || levers.length ? `<div class="levers">${search}${levers.join("")}${searchNote}</div>` : ""}</td>
     <td data-l="Skill">${skillName(t.skill)}</td>
     <td class="num" data-l="Hours left">${t.done_week ? "—" : num(t.hours_left) + " h"}</td>
     <td class="num" data-l="Due">Week ${t.due_week}</td>

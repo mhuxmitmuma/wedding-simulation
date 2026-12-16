@@ -351,3 +351,4 @@ svg.ring { color: var(--accent); width: 18px; height: 18px; }
 
 /* A column heading with a hover note: dotted underline says there's more */
 .hint { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+td.task .levers .search-note { flex-basis: 100%; margin-top: 0; }

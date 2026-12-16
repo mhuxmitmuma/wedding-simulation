@@ -276,3 +276,15 @@ def test_view_quotes_the_tuning_numbers_its_labels_use():
     assert rules["tasks_per_wedding"] == len(scenarios.TASKS)
     assert rules["late_points_share"] == scenarios.LATE_POINTS_SHARE
     assert rules["base_hours"] == scenarios.BASE_HOURS
+
+
+def test_task_view_shows_what_searching_longer_has_gained():
+    from sim.scenarios import SEARCH_BONUS_MAX, SEARCH_BONUS_PER_HOUR
+    state = new_game()
+    apply(state, {"type": "queue", "staff": "Sam", "task": "A:T1"})
+    apply(state, {"type": "queue", "staff": "Sam", "task": "A:T3"})
+    apply(state, {"type": "search", "task": "A:T3", "on": True})
+    t3 = next(t for t in apply(state, {"type": "end_week"})["view"]["weddings"][0]["tasks"]
+              if t["id"] == "T3")
+    assert t3["keep_searching"] and t3["search_star_cap"] == SEARCH_BONUS_MAX
+    assert t3["search_stars"] == pytest.approx(min(SEARCH_BONUS_MAX, t3["extra_search"] * SEARCH_BONUS_PER_HOUR))
