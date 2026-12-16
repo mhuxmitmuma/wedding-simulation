@@ -17,15 +17,16 @@ from sim import engine
 from sim.engine import (due_week, find_task, happiness, happiness_max, is_late, is_ready,
                         profit, task_key, unfinished, postpone_cost, can_postpone,
                         describe_problem, problem_title, cause_text, risk_price, risk_purchases,
-                        day_readiness, SEARCH_CAP_HOURS)
-from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, MAX_TRAININGS,
+                        day_readiness, SEARCH_CAP_HOURS, capacity_check, season_over,
+                        offered_inquiries)
+from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, MAX_TRAININGS, TASKS,
                            MAX_POSTPONEMENTS, POSTPONE_HAPPINESS, SEGMENTS, AT_RISK_WEEKS,
                            RISKS, BACKUP_VENDORS, TIER_PRICES, LOOK_POINTS,
                            FIXED_PROBLEM_PENALTY, UNFIXED_PROBLEM_PENALTY, STAFF_HANDLED_PENALTY)
 
 
-def new_game(seed=1):
-    return build_state(seed)
+def new_game(seed=1, inquiries=True):
+    return build_state(seed, inquiries=inquiries)
 
 
 # --- Commands --------------------------------------------------------------------------
@@ -74,8 +75,14 @@ def _tier(state, cmd):
     engine.set_tier(state, _task(cmd), str(cmd["tier"]).capitalize())
 
 
+def _inquiry(state, cmd):
+    if not isinstance(cmd["accept"], bool):
+        raise ValueError("'accept' must be true or false.")
+    engine.answer_inquiry(state, str(cmd["wedding"]).upper(), accept=cmd["accept"])
+
+
 def _end_week(state, cmd):
-    if state.week > SEASON_WEEKS:
+    if season_over(state):
         raise ValueError("The season is over.")
     engine.advance_week(state)
 
@@ -107,9 +114,11 @@ COMMANDS = {
     "decide_wedding": (("wedding", "choice"), "Answer postpone or go ahead: postpone or go_ahead.",
                        _decide),
     "answer_fix": (("wedding", "pay"), "Answer the fix prompt: pay true or false.", _fix),
+    "answer_inquiry": (("wedding", "accept"), "Answer a new client's offer: accept true or false.",
+                       _inquiry),
     "end_week": ((), "Play the week.", _end_week),
 }
-ANSWERS = ("choose_option", "decide_wedding", "answer_fix")
+ANSWERS = ("choose_option", "decide_wedding", "answer_fix", "answer_inquiry")
 # set_tier answers a pending decision only when its task is waiting on a tier   # commands that answer a pending decision
 
 
@@ -156,10 +165,31 @@ def diff_events(before, after, week):
     Every event is tagged with the week it belongs to."""
     events = []
     old_tasks = {task_key(t): t for w in before.weddings for t in w.tasks}
+    old_inquiries = {i.id: i.status for i in before.inquiries}
+    for inquiry in after.inquiries:
+        was = old_inquiries.get(inquiry.id)
+        if inquiry.status == was:
+            continue
+        place = "outdoor" if inquiry.outdoor else "indoor"
+        if inquiry.status == "offered":
+            events.append(_event(week, "inquiry_arrived",
+                                 f"New client inquiry: wedding {inquiry.id} in week "
+                                 f"{inquiry.wedding_week}, {inquiry.guests} guests, {place}, "
+                                 f"fee ${inquiry.fee:,.0f}. Accept or decline?",
+                                 wedding=inquiry.id))
+        elif inquiry.status == "accepted":
+            events.append(_event(week, "inquiry_accepted",
+                                 f"Accepted wedding {inquiry.id} for week {inquiry.wedding_week}.",
+                                 wedding=inquiry.id))
+        elif inquiry.status == "declined":
+            events.append(_event(week, "inquiry_declined", f"Declined wedding {inquiry.id}.",
+                                 wedding=inquiry.id))
     for wedding in after.weddings:
         for task in wedding.tasks:
             key = task_key(task)
-            old = old_tasks[key]
+            old = old_tasks.get(key)
+            if old is None:                  # a wedding just accepted: nothing has happened yet
+                continue
             if old.done_week is None and task.done_week is not None:
                 late = is_late(task, wedding)
                 events.append(_event(week, "task_done",
@@ -202,10 +232,12 @@ def diff_events(before, after, week):
                                  staff=name))
     old_weddings = {w.id: w for w in before.weddings}
     for wedding in after.weddings:
+        if wedding.id not in old_weddings:
+            continue
         events.extend(_wedding_events(week, old_weddings[wedding.id], wedding, before, after))
     if after.week != before.week:
         events.append(_event(week, "week_ended", f"Week {week} is over.",
-                             next_week=after.week, season_over=after.week > SEASON_WEEKS))
+                             next_week=after.week, season_over=season_over(after)))
     return events
 
 
@@ -466,6 +498,13 @@ def _pending_view(state):
                             hour=p.hour, fix_cost=p.fix_cost, fix_chance=p.fix_chance,
                             decision_number=decisions.index(p) + 1,
                             decisions=len(decisions)))
+    for inquiry in offered_inquiries(state):
+        pending.append(dict(type="answer_inquiry", wedding=inquiry.id,
+                            wedding_week=inquiry.wedding_week,
+                            weeks_to_go=inquiry.wedding_week - state.week,
+                            guests=inquiry.guests, fee=inquiry.fee, outdoor=inquiry.outdoor,
+                            first_due_week=inquiry.wedding_week - max(t[5] for t in TASKS),
+                            capacity=capacity_check(state, inquiry)))
     return pending
 
 
@@ -473,7 +512,7 @@ def view(state):
     """Everything the screens show, as plain data."""
     weddings = [_wedding_view(state, w) for w in state.weddings]
     pending = _pending_view(state)
-    over = state.week > SEASON_WEEKS
+    over = season_over(state)
     fees = sum(w.fee for w in state.weddings)
     total_profit = sum(w["profit"] for w in weddings)
     scores = [w["happiness"]["total"] for w in weddings if w["happiness"]]
@@ -485,6 +524,10 @@ def view(state):
                           queue=list(state.queues.get(name, []))))
     return dict(
         week=state.week, season_weeks=SEASON_WEEKS, season_over=over, seed=state.seed,
+        weeks_played=min(state.week - 1, SEASON_WEEKS),
+        offers=[dict(wedding=i.id, status=i.status, arrive_week=i.arrive_week,
+                     wedding_week=i.wedding_week, guests=i.guests, fee=i.fee, outdoor=i.outdoor)
+                for i in state.inquiries if i.status != "upcoming"],
         weeks=[dict(week=n, past=n < state.week, now=n == state.week,
                     weddings=[w.id for w in state.weddings if w.wedding_week == n])
                for n in range(1, SEASON_WEEKS + 1)],

@@ -26,7 +26,9 @@ const EVENT_ICONS = {
   risk_covered: "check", wedding_held: "check", day_started: "rings", day_over: "rings", week_ended: "clock",
   options_ready: "note", tier_needed: "note", wedding_check: "alert", problem: "alert", fix_result: "note",
   wedding_failed: "late", wedding_postponed: "clock", day_problem: "alert",
+  inquiry_arrived: "note", inquiry_accepted: "check", inquiry_declined: "note",
 };
+const VERDICT = { fits: ["s-ok", "check", "Fits"], tight: ["s-risk", "alert", "Tight"], over: ["s-late", "late", "Over capacity"] };
 
 // --- State of the screen (not of the game) ---------------------------------------------
 let engine = null;
@@ -423,6 +425,7 @@ function drawPending(p) {
       </div>
       <div class="actions">${later}</div>`;
   }
+  if (p.type === "answer_inquiry") return drawInquiry(p, waiting, later);
   return `<h2 id="dialog-h">Unknown decision: ${esc(p.type)}</h2><div class="actions">${later}</div>`;
 }
 
@@ -454,6 +457,42 @@ function drawDayTimeline(d) {
       <span class="badge ${s.smooth ? "s-ok" : "s-risk"}">${s.smooth ? icon("check") + "OK" : icon("alert") + "Problem"}</span></li>`;
   }).join("")}</ol>`;
 }
+
+function drawInquiry(p, waiting, later) {
+  const c = p.capacity, b = c.busiest;
+  const [cls, ic, word] = VERDICT[c.verdict];
+  const scale = Math.max(1, b.share);                  // bar widths as a share of the longest bar
+  const width = h => `${(h / b.capacity / scale) * 100}%`;
+  return `${waiting}${wed(p.wedding, `${p.wedding} · Week ${p.wedding_week} · ${p.outdoor ? "outdoor" : "indoor"}`)}
+    <h2 id="dialog-h" style="margin-top:10px">A new client wants a wedding in week ${p.wedding_week}</h2>
+    <p>${p.guests} guests, ${p.weeks_to_go} weeks from now. Accepting adds all 12 tasks, and the first one is due in week ${p.first_due_week}. Declining costs nothing.</p>
+    <div class="capacity">
+      <div class="row"><b style="flex:1">Can your team take it on?</b><span class="badge ${cls}">${icon(ic)}${word}</span></div>
+      <p class="muted">Busiest stretch: the work due by week ${b.week} would take ${num(b.current + b.added)} of the ${num(b.capacity)} hours your team has until then (${pct(b.share)}). Without this wedding it's ${pct(b.share_without)}.</p>
+      <div class="load" role="img" aria-label="Work due by week ${b.week}: ${num(b.current)} hours already booked plus ${num(b.added)} for this wedding, against ${num(b.capacity)} hours of capacity">
+        <i class="cur" style="width:${width(b.current)}"></i><i class="add" style="width:${width(b.added)}"></i>
+        <span class="cap" style="left:${100 / scale}%"></span>
+      </div>
+      <div class="legend muted"><span><i class="cur"></i>Already booked ${num(b.current)} h</span><span><i class="add"></i>This wedding ${num(b.added)} h</span><span><i class="cap"></i>Team capacity ${num(b.capacity)} h</span></div>
+      <p class="muted" style="margin-bottom:0">The whole wedding needs ${c.hours_low}–${c.hours_high} work hours. Your team does about ${c.team_per_week} a week.</p>
+    </div>
+    <div class="options">
+      <div class="option">
+        <h3>Decline</h3>
+        <div class="price num">$0</div>
+        <ul><li>No penalty</li><li>Your team stays on the weddings you have</li></ul>
+        <button data-cmd='${attr({ type: "answer_inquiry", wedding: p.wedding, accept: false })}'>Decline</button>
+      </div>
+      <div class="option">
+        <h3>Accept</h3>
+        <div class="price num">${money(p.fee)}</div>
+        <ul><li>Fee paid if the wedding is held</li><li>A failed wedding pays nothing</li></ul>
+        <button class="primary" data-cmd='${attr({ type: "answer_inquiry", wedding: p.wedding, accept: true })}'>Accept wedding ${esc(p.wedding)}</button>
+      </div>
+    </div>
+    <div class="actions">${later}</div>`;
+}
+
 
 function drawTierOptions(task, tiers, current, locked = false, suggest = false) {
   return `<div class="options tiers">${tiers.map(t => `
@@ -538,7 +577,8 @@ function drawSeason() {
   $("s-season").innerHTML = `
     <div class="page">
       <div class="panel" style="border-top:4px solid var(--accent)">
-        <span class="muted">Season over · ${v.season_weeks} weeks · seed ${v.seed}</span>
+        <span class="muted">Season over · ${v.weeks_played} weeks · seed ${v.seed}</span>
+        ${v.offers.length ? `<p class="muted" style="margin:6px 0 0">Client offers: ${v.offers.map(o => `wedding ${esc(o.wedding)} ${o.status}`).join(", ")}</p>` : ""}
         <h1 style="margin:8px 0 14px">${esc(title)}</h1>
         <div class="stats">
           <div class="stat"><b class="big num">${money(t.profit)}</b><span>Season profit, ${pct(t.profit_share)} of fees</span></div>

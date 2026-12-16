@@ -1,8 +1,14 @@
 """Rushing a task: halve its hours left, paying double the assigned person's rate for the hours saved."""
-from sim.game import apply, new_game
+from sim.game import apply, new_game as _new_game
+
 from sim.engine import find_task
 from sim.scenarios import RUSH_TIME_CUT, RUSH_PAY_MULT
 from sim.cli import parse
+
+
+def new_game(seed=1):
+    """These tests play the two fixed weddings only; client offers have their own tests."""
+    return _new_game(seed, inquiries=False)
 
 
 def row(result, key):

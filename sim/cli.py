@@ -14,7 +14,7 @@ STATUS_WORDS = {"done": "done", "late": "late", "risk": "at risk", "ok": "on tra
 
 def print_status(v):
     if v["season_over"]:
-        print("\n=== Season over ===")
+        print(f"\n=== Season over after {v['weeks_played']} weeks ===")
     else:
         print(f"\n=== Week {v['week']} of {v['season_weeks']} ===")
     for w in v["weddings"]:
@@ -121,7 +121,8 @@ def print_events(events):
         if event["type"] in ("option_booked", "tier_booked", "fix_result", "problem", "risk_covered",
                              "day_problem"):
             print("   ", event["text"])
-        elif event["type"] not in ("week_ended", "options_ready", "tier_needed"):   # prompts show these
+        elif event["type"] not in ("week_ended", "options_ready", "tier_needed",
+                                   "inquiry_arrived"):   # prompts show these
             print(" *", event["text"])
 
 
@@ -154,7 +155,8 @@ def answer_pending(state, result, ask=input):
     while result["view"]["pending"]:
         p = result["view"]["pending"][0]
         command = {"choose_option": ask_option, "decide_wedding": ask_wedding,
-                   "answer_fix": ask_fix, "set_tier": ask_tier}[p["type"]](p, ask)
+                   "answer_fix": ask_fix, "set_tier": ask_tier,
+                   "answer_inquiry": ask_inquiry}[p["type"]](p, ask)
         result = apply(state, command)
         if not result["ok"]:
             print(result["error"])
@@ -201,6 +203,26 @@ def ask_wedding(p, ask):
             return {"type": "decide_wedding", "wedding": p["wedding"],
                     "choice": "postpone" if answer == "p" else "go_ahead"}
         print("Type p or g.")
+
+
+VERDICT_WORDS = {"fits": "fits", "tight": "TIGHT", "over": "OVER CAPACITY"}
+
+
+def ask_inquiry(p, ask):
+    c = p["capacity"]
+    b = c["busiest"]
+    print(f"\nNew client inquiry: wedding {p['wedding']} in week {p['wedding_week']} "
+          f"({p['weeks_to_go']} weeks away), {p['guests']} guests, "
+          f"{'outdoor' if p['outdoor'] else 'indoor'}, fee ${p['fee']:,.0f}.")
+    print(f"  Needs {c['hours_low']}-{c['hours_high']} work hours; first task due week {p['first_due_week']}.")
+    print(f"  Capacity: {VERDICT_WORDS[c['verdict']]}. Busiest by week {b['week']}: "
+          f"{b['current'] + b['added']} of {b['capacity']} team hours "
+          f"({b['share']:.0%}; {b['share_without']:.0%} without this wedding).")
+    while True:
+        answer = ask("Accept or decline? [a/d]: ").strip().lower()
+        if answer in ("a", "d"):
+            return {"type": "answer_inquiry", "wedding": p["wedding"], "accept": answer == "a"}
+        print("Type a or d.")
 
 
 def ask_fix(p, ask):

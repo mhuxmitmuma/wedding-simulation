@@ -2,8 +2,14 @@
 import copy
 
 from sim import engine
-from sim.game import apply, new_game, view
+from sim.game import apply, new_game as _new_game, view
+
 from sim.engine import find_task
+
+
+def new_game(seed=1):
+    """These tests play the two fixed weddings only; client offers have their own tests."""
+    return _new_game(seed, inquiries=False)
 
 
 def queued_game(seed=1):

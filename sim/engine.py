@@ -20,6 +20,7 @@ from sim.scenarios import (
     DAY_POINTS_START, UNFIXED_PROBLEM_PENALTY, FIXED_PROBLEM_PENALTY,
     HAPPINESS_MIN, HAPPINESS_MAX, HAPPINESS_LABELS, TASK_NAMES,
     GANTT_ESTIMATE_HOURS, GANTT_ESTIMATE_SPEED, GANTT_CRITICAL_SLACK_WEEKS,
+    TASKS, CAPACITY_TIGHT_SHARE, CAPACITY_OVER_SHARE, build_wedding,
 )
 import copy
 import math
@@ -703,6 +704,9 @@ def advance_week(state, rng=None):
         raise ValueError(f"Answer the fix prompt for wedding {', '.join(state.pending_fixes)} first.")
     if state.pending_tiers:
         raise ValueError(f"Pick a tier for {', '.join(state.pending_tiers)} first.")
+    if offered_inquiries(state):
+        raise ValueError(f"Accept or decline the offer for wedding "
+                         f"{', '.join(i.id for i in offered_inquiries(state))} first.")
     events = work_week(state)
     events += finish_training(state)
     for wedding in state.weddings:
@@ -715,6 +719,7 @@ def advance_week(state, rng=None):
     state.overtime.clear()
     state.training.clear()
     state.week += 1
+    events.extend(open_inquiries(state))
     return events
 
 
@@ -815,3 +820,84 @@ def target_window(task, wedding):
     due = due_week(task, wedding)
     start = max([1] + [due_week(tasks[d], wedding) + 1 for d in task.depends_on])
     return min(start, due), due
+# --- New client inquiries ----------------------------------------------------------------
+
+def open_inquiries(state):
+    """Offers whose week has come show up, waiting for an answer. Returns log lines."""
+    lines = []
+    for inquiry in state.inquiries:
+        if inquiry.status == "upcoming" and inquiry.arrive_week <= state.week:
+            inquiry.status = "offered"
+            lines.append(f"New client inquiry: wedding {inquiry.id} in week {inquiry.wedding_week}.")
+    return lines
+
+def find_inquiry(state, inquiry_id):
+    for inquiry in state.inquiries:
+        if inquiry.id == inquiry_id:
+            return inquiry
+    raise ValueError(f"No client inquiry called {inquiry_id}.")
+
+def offered_inquiries(state):
+    return [i for i in state.inquiries if i.status == "offered"]
+
+def answer_inquiry(state, inquiry_id, accept):
+    """Accept (the offer becomes a wedding with all its tasks) or decline (no penalty)."""
+    inquiry = find_inquiry(state, inquiry_id)
+    if inquiry.status != "offered":
+        raise ValueError(f"Wedding {inquiry_id} has no offer waiting.")
+    inquiry.status = "accepted" if accept else "declined"
+    if accept:
+        state.weddings.append(build_wedding(state.seed, inquiry.id, inquiry.wedding_week,
+                                            inquiry.guests, inquiry.fee, inquiry.outdoor))
+        return [f"Accepted wedding {inquiry.id} for week {inquiry.wedding_week}."]
+    return [f"Declined wedding {inquiry.id}."]
+
+def team_hours_per_week(state):
+    """Work hours the whole team gets through in a normal week (speed x 40 each)."""
+    return sum(max(s.skills.values()) * BASE_HOURS for s in state.staff.values())
+
+def capacity_check(state, inquiry):
+    """How the offer would load the team. For each week from now to the new wedding, the
+    work due by then (open tasks of planned weddings, plus the new wedding's average
+    effort) is set against the team's normal hours until then. Only weeks where the new
+    wedding has work due count, so work already overdue elsewhere doesn't decide it alone.
+    The busiest of those weeks decides the verdict: fits, tight or over."""
+    per_week = team_hours_per_week(state)
+    current = [(max(state.week, due_week(t, w)), t.effort_left) for w in state.weddings
+               if w.status == "planned" for t in w.tasks if t.done_week is None]
+    new = [(max(state.week, inquiry.wedding_week - lead), (low + high) / 2)
+           for _id, _name, _skill, (low, high), _needs, lead, _req in TASKS]
+    busiest = None
+    for week in range(state.week, inquiry.wedding_week + 1):
+        capacity = per_week * (week - state.week + 1)
+        now = sum(e for due, e in current if due <= week)
+        added = sum(e for due, e in new if due <= week)
+        if not added:
+            continue
+        share = (now + added) / capacity
+        if busiest is None or share > busiest["share"]:
+            busiest = dict(week=week, capacity=round(capacity), current=round(now),
+                           added=round(added), share=round(share, 3),
+                           share_without=round(now / capacity, 3))
+    if busiest["share"] > CAPACITY_OVER_SHARE:
+        verdict = "over"
+    elif busiest["share"] >= CAPACITY_TIGHT_SHARE:
+        verdict = "tight"
+    else:
+        verdict = "fits"
+    low = sum(effort[0] for _id, _name, _skill, effort, *_rest in TASKS)
+    high = sum(effort[1] for _id, _name, _skill, effort, *_rest in TASKS)
+    return dict(verdict=verdict, hours_low=low, hours_high=high, team_per_week=round(per_week),
+                busiest=busiest)
+
+def season_over(state):
+    """Over after the last week, or sooner once every wedding is done, no offer is still to
+    come or waiting, and no decision is open."""
+    if state.week > SEASON_WEEKS:
+        return True
+    if any(w.status == "planned" for w in state.weddings):
+        return False
+    if any(i.status in ("upcoming", "offered") for i in state.inquiries):
+        return False
+    return not (state.pending_choices or state.pending_weddings or state.pending_fixes
+                or state.pending_tiers or state.held_checks)
