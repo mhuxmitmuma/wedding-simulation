@@ -83,6 +83,18 @@ class Wedding:
 
 
 @dataclass
+class Inquiry:
+    """A new client asking for a wedding mid-season. Accepting adds it as a wedding."""
+    id: str                      # the wedding id it would get (C, D, ...)
+    arrive_week: int             # the week the offer shows up (at the start of the week)
+    wedding_week: int
+    guests: int
+    fee: float
+    outdoor: bool
+    status: str = "upcoming"     # upcoming, offered, accepted or declined
+
+
+@dataclass
 class GameState:
     weddings: list[Wedding]
     staff: dict[str, Staff]
@@ -96,4 +108,5 @@ class GameState:
     pending_fixes: list[str] = field(default_factory=list)    # wedding ids whose day waits on a fix prompt
     pending_tiers: list[str] = field(default_factory=list)    # task keys finished with no tier picked
     held_checks: list[str] = field(default_factory=list)      # wedding ids whose check waits on a pick
+    inquiries: list[Inquiry] = field(default_factory=list)  # the season's client offers, in arrival order
     log: list[dict] = field(default_factory=list)            # every event so far, oldest first (see sim/game.py)

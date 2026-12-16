@@ -1,7 +1,7 @@
 """Every tunable number from the rules sheet, plus the staff, task and wedding lists."""
 import random
 
-from sim.models import Staff, Task, Wedding, GameState
+from sim.models import Staff, Task, Wedding, GameState, Inquiry
 
 # =============================================================================
 #  TUNING KNOBS
@@ -178,29 +178,93 @@ WEDDINGS = [
 ]
 
 
+# --- New client inquiries (offers that arrive mid-season) ---------------------------------
+# Offers are rolled from the seed when the season starts, so a seed always brings the same
+# offers. Each arrives at the start of its week and must be accepted or declined before the
+# week can end. Declining costs nothing. An accepted offer becomes a wedding like A and B.
+# An offer is never impossible: its date is pushed back until every task could be finished
+# by the wedding if the whole team worked on it alone (see engine.min_weeks_needed).
+INQUIRY_COUNT = 2               # offers per season, named C, D, ... in the order they arrive
+INQUIRY_ARRIVE_WEEKS = (2, 6)   # earliest and latest week an offer can arrive (never two in one week)
+INQUIRY_NOTICE_WEEKS = (5, 8)   # weeks from the offer to its wedding (random in range)
+INQUIRY_GUESTS = (50, 160)      # fewest and most guests
+INQUIRY_FEE_BASE = 14_000       # fee = base + per guest (A and B sit close to this line)
+INQUIRY_FEE_PER_GUEST = 165
+INQUIRY_FEE_SWING = 0.10        # fee varies up to this much either way
+INQUIRY_FEE_ROUND = 500         # fees are rounded to this
+INQUIRY_OUTDOOR_CHANCE = 0.5    # chance an offer is an outdoor wedding
+# Capacity check on the offer: for each week up to the new wedding, the work due by then
+# (open tasks plus the new wedding's average effort) against the team's hours until then.
+CAPACITY_TIGHT_SHARE = 0.75     # the busiest week at or above this share of capacity reads "Tight"
+CAPACITY_OVER_SHARE = 1.0       # above this share reads "Over capacity"
+
+
 def rng_for(seed, wedding_id, purpose):
     """A separate generator for each wedding and purpose, so one roll never shifts another."""
     return random.Random(f"{seed}:{wedding_id}:{purpose}")
 
 
-def build_state(seed=1):
-    """Both sheet weddings sharing one staff list, with effort rolled from the seed."""
+def build_wedding(seed, wedding_id, week, guests, fee, outdoor):
+    """One wedding with all the tasks, effort rolled from the seed."""
+    rng = rng_for(seed, wedding_id, "effort")
+    tasks = []
+    for task_id, _name, skill, effort, needs, lead, required in TASKS:
+        tasks.append(Task(id=task_id, wedding_id=wedding_id, skill=skill,
+                          effort_range=effort, depends_on=list(needs),
+                          effort_left=rng.randint(*effort), lead=lead, required=required,
+                          has_options=task_id in OPTION_TASKS,
+                          has_tiers=task_id in TIER_PRICES))
+    return Wedding(id=wedding_id, fee=fee, wedding_week=week, tasks=tasks,
+                   guests=guests, outdoor=outdoor)
+
+
+def min_weeks_needed(staff):
+    """Fewest weeks of work (counting the week the work starts) to finish every task of a
+    wedding, if the fastest person takes each task at its most effort. A task can't start
+    until the week after the tasks it depends on finish."""
+    speed = max(max(s.skills.values()) for s in staff.values())
+    per_week = speed * BASE_HOURS
+    finish = {}
+    for task_id, _name, _skill, (_low, high), needs, _lead, _required in TASKS:
+        start = max((finish[d] for d in needs), default=0)
+        finish[task_id] = start + -(-high // per_week)
+    return int(max(finish.values()))
+
+
+def roll_inquiries(seed, staff):
+    """The season's offers, rolled from the seed. Each one leaves enough weeks to finish
+    every task, and none falls past the last week of the season."""
+    rng = rng_for(seed, "season", "inquiries")
+    need = min_weeks_needed(staff) - 1          # the arrival week counts as a work week
+    first, last = INQUIRY_ARRIVE_WEEKS
+    last = min(last, SEASON_WEEKS - need)
+    weeks = sorted(rng.sample(range(first, last + 1), min(INQUIRY_COUNT, last - first + 1)))
+    inquiries = []
+    for n, arrive in enumerate(weeks):
+        notice = max(need, rng.randint(*INQUIRY_NOTICE_WEEKS))
+        guests = rng.randint(*INQUIRY_GUESTS)
+        fee = (INQUIRY_FEE_BASE + INQUIRY_FEE_PER_GUEST * guests) * rng.uniform(
+            1 - INQUIRY_FEE_SWING, 1 + INQUIRY_FEE_SWING)
+        inquiries.append(Inquiry(id=chr(ord("A") + len(WEDDINGS) + n), arrive_week=arrive,
+                                 wedding_week=min(SEASON_WEEKS, arrive + notice), guests=guests,
+                                 fee=round(fee / INQUIRY_FEE_ROUND) * INQUIRY_FEE_ROUND,
+                                 outdoor=rng.random() < INQUIRY_OUTDOOR_CHANCE))
+    return inquiries
+
+
+def build_state(seed=1, inquiries=True):
+    """The sheet weddings sharing one staff list, with effort rolled from the seed, plus the
+    season's client offers (inquiries=False leaves them out, for tests)."""
     staff = {name: Staff(name=name, hourly_rate=rate, skills={s: speed for s in SKILLS})
              for name, speed, rate in STAFF}
-    weddings = []
-    for wedding_id, week, guests, fee, outdoor in WEDDINGS:
-        rng = rng_for(seed, wedding_id, "effort")
-        tasks = []
-        for task_id, _name, skill, effort, needs, lead, required in TASKS:
-            tasks.append(Task(id=task_id, wedding_id=wedding_id, skill=skill,
-                              effort_range=effort, depends_on=list(needs),
-                              effort_left=rng.randint(*effort), lead=lead, required=required,
-                              has_options=task_id in OPTION_TASKS,
-                              has_tiers=task_id in TIER_PRICES))
-        weddings.append(Wedding(id=wedding_id, fee=fee, wedding_week=week, tasks=tasks,
-                                guests=guests, outdoor=outdoor))
-    return GameState(weddings=weddings, staff=staff, week=1, seed=seed,
-                     queues={name: [] for name in staff})
+    weddings = [build_wedding(seed, *row) for row in WEDDINGS]
+    state = GameState(weddings=weddings, staff=staff, week=1, seed=seed,
+                      queues={name: [] for name in staff},
+                      inquiries=roll_inquiries(seed, staff) if inquiries else [])
+    for inquiry in state.inquiries:              # an offer set for week 1 is waiting already
+        if inquiry.arrive_week <= state.week:
+            inquiry.status = "offered"
+    return state
 
 
 TASK_NAMES = {task_id: name for task_id, name, *_ in TASKS}
