@@ -107,7 +107,7 @@ function drawDashboard() {
   $("stats").innerHTML = `
     <div class="stat"><b class="num">${money(t.spent)}</b><span>Spent so far</span></div>
     <div class="stat"><b class="num">${money(t.fees)}</b><span>Fees booked</span></div>
-    <div class="stat"><b class="num">${money(t.profit)}</b><span>Profit if nothing else is spent</span></div>
+    <div class="stat"><b class="num">${money(t.profit)}</b><span>Current profit</span></div>
     <div class="stat"><b class="num">${t.weddings_held} of ${t.weddings_total}</b><span>Weddings held</span></div>`;
 
   const end = $("end-week");
