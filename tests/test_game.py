@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from sim import engine
 from sim.game import apply, view, COMMANDS, new_game as _new_game
 from sim.cli import parse
 
@@ -83,14 +84,14 @@ def test_bad_commands_give_an_error_and_change_nothing(command, error):
 
 def test_failed_command_rolls_back_partial_changes():
     state = new_game()
+    engine.find_task(state, "A:T3")[1].effort_left = 30   # brief and venue fit in Sam's week
     apply(state, {"type": "queue", "staff": "Sam", "task": "A:T1"})
     apply(state, {"type": "queue", "staff": "Sam", "task": "A:T3"})
-    apply(state, {"type": "end_week"})
-    apply(state, {"type": "end_week"})       # venue search ends with options waiting
+    apply(state, {"type": "end_week"})       # brief, then the venue search the same week: options wait
     assert state.pending_choices
     result = apply(state, {"type": "end_week"})
     assert not result["ok"] and "Pick an option" in result["error"]
-    assert state.week == 3
+    assert state.week == 2
 
 
 def test_move_reorders_a_queue():
@@ -127,13 +128,13 @@ def test_every_event_has_week_type_and_text():
 
 def test_answers_count_toward_the_week_just_played():
     state = new_game()
+    engine.find_task(state, "A:T3")[1].effort_left = 30   # brief and venue fit in Sam's week
     apply(state, {"type": "queue", "staff": "Sam", "task": "A:T1"})
     apply(state, {"type": "queue", "staff": "Sam", "task": "A:T3"})
-    apply(state, {"type": "end_week"})
-    apply(state, {"type": "end_week"})
+    apply(state, {"type": "end_week"})       # the venue search finishes in week 1, after the brief
     result = apply(state, {"type": "choose_option", "task": "A:T3", "option": 1})
     assert result["events"][0]["type"] == "option_booked"
-    assert result["events"][0]["week"] == 2
+    assert result["events"][0]["week"] == 1
     assert [e["type"] for e in result["view"]["last_week"]][-1] == "option_booked"
 
 

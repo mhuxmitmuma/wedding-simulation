@@ -1,4 +1,5 @@
 """Every tunable number from the rules sheet, plus the staff, task and wedding lists."""
+import math
 import random
 
 from sim.models import Staff, Task, Wedding, GameState, Inquiry
@@ -14,6 +15,8 @@ SEASON_WEEKS = 12               # weeks in the season (one turn each)
 
 # --- Staff and weekly work -----------------------------------------------------
 BASE_HOURS = 40                 # normal hours per person per week
+SAME_WEEK_START = True          # True: a task can start the moment its last dependency finishes,
+                                # midweek, using the hours left that week. False: it waits for next week.
 UNSKILLED_SPEED = 0.5           # speed on a task whose skill a person doesn't have
 SKILLS = ["planning", "venue", "catering", "design", "entertainment"]
 
@@ -173,29 +176,30 @@ GANTT_CRITICAL_SLACK_WEEKS = 0  # a task with this many spare weeks or fewer is 
 
 # --- Tasks -----------------------------------------------------------------------
 # id, name, skill, effort range, depends on, lead weeks, required
-# Effort ranges were raised 1.5x in the Dec 2026 rebalance so tasks stretch staff past one week.
+# Effort ranges were raised 1.5x in the Dec 2026 rebalance so tasks stretch staff past one week,
+# then 1.35x more when tasks could start midweek (SAME_WEEK_START), with fees up 10%.
 # Required tasks must be finished by the wedding or it fails. Lead = due this many weeks
 # before the planned wedding week.
 TASKS = [
-    ("T1", "Client brief", "planning", (9, 15), [], 5, True),
-    ("T2", "Guest list", "planning", (6, 12), ["T1"], 4, False),
-    ("T3", "Venue search and booking", "venue", (30, 60), ["T1"], 4, True),
-    ("T4", "Officiant and license", "planning", (6, 12), ["T1"], 2, True),
-    ("T5", "Catering and tasting", "catering", (22, 45), ["T3"], 3, True),
-    ("T6", "Invitations", "design", (12, 24), ["T2", "T3"], 3, False),
-    ("T7", "Decor and florals", "design", (15, 30), ["T3"], 2, False),
-    ("T8", "Music and entertainment", "entertainment", (9, 18), ["T3"], 2, False),
-    ("T9", "Photographer", "entertainment", (6, 12), ["T3"], 2, False),
-    ("T10", "Final headcount", "catering", (4, 9), ["T5", "T6"], 1, False),
-    ("T11", "Day-of run sheet", "planning", (12, 21), ["T7", "T8", "T9", "T10"], 1, False),
-    ("T12", "Final confirmations", "planning", (6, 12), ["T4", "T11"], 0, False),
+    ("T1", "Client brief", "planning", (12, 20), [], 5, True),
+    ("T2", "Guest list", "planning", (8, 16), ["T1"], 4, False),
+    ("T3", "Venue search and booking", "venue", (40, 81), ["T1"], 4, True),
+    ("T4", "Officiant and license", "planning", (8, 16), ["T1"], 2, True),
+    ("T5", "Catering and tasting", "catering", (30, 61), ["T3"], 3, True),
+    ("T6", "Invitations", "design", (16, 32), ["T2", "T3"], 3, False),
+    ("T7", "Decor and florals", "design", (20, 40), ["T3"], 2, False),
+    ("T8", "Music and entertainment", "entertainment", (12, 24), ["T3"], 2, False),
+    ("T9", "Photographer", "entertainment", (8, 16), ["T3"], 2, False),
+    ("T10", "Final headcount", "catering", (5, 12), ["T5", "T6"], 1, False),
+    ("T11", "Day-of run sheet", "planning", (16, 28), ["T7", "T8", "T9", "T10"], 1, False),
+    ("T12", "Final confirmations", "planning", (8, 16), ["T4", "T11"], 0, False),
 ]
 
 # --- Weddings ---------------------------------------------------------------------
 # id, wedding week, guests, fee, outdoor (rain only hits outdoor weddings)
 WEDDINGS = [
-    ("A", 6, 80, 27_000, True),
-    ("B", 7, 150, 38_500, False),
+    ("A", 6, 80, 29_500, True),
+    ("B", 7, 150, 42_500, False),
 ]
 
 
@@ -209,8 +213,8 @@ INQUIRY_COUNT = 2               # offers per season, named C, D, ... in the orde
 INQUIRY_ARRIVE_WEEKS = (2, 6)   # earliest and latest week an offer can arrive (never two in one week)
 INQUIRY_NOTICE_WEEKS = (5, 8)   # weeks from the offer to its wedding (random in range)
 INQUIRY_GUESTS = (50, 160)      # fewest and most guests
-INQUIRY_FEE_BASE = 14_000       # fee = base + per guest (A and B sit close to this line)
-INQUIRY_FEE_PER_GUEST = 165
+INQUIRY_FEE_BASE = 15_400       # fee = base + per guest (A and B sit close to this line)
+INQUIRY_FEE_PER_GUEST = 182
 INQUIRY_FEE_SWING = 0.10        # fee varies up to this much either way
 INQUIRY_FEE_ROUND = 500         # fees are rounded to this
 INQUIRY_OUTDOOR_CHANCE = 0.5    # chance an offer is an outdoor wedding
@@ -241,15 +245,18 @@ def build_wedding(seed, wedding_id, week, guests, fee, outdoor):
 
 def min_weeks_needed(staff):
     """Fewest weeks of work (counting the week the work starts) to finish every task of a
-    wedding, if the fastest person takes each task at its most effort. A task can't start
-    until the week after the tasks it depends on finish."""
+    wedding, if the fastest person takes each task at its most effort. With SAME_WEEK_START
+    on, a task starts the moment the tasks it depends on finish; off, only the week after."""
     speed = max(max(s.skills.values()) for s in staff.values())
     per_week = speed * BASE_HOURS
     finish = {}
     for task_id, _name, _skill, (_low, high), needs, _lead, _required in TASKS:
         start = max((finish[d] for d in needs), default=0)
-        finish[task_id] = start + -(-high // per_week)
-    return int(max(finish.values()))
+        if SAME_WEEK_START:
+            finish[task_id] = start + high / per_week
+        else:
+            finish[task_id] = start + -(-high // per_week)
+    return math.ceil(max(finish.values()) - 1e-9)
 
 
 def roll_inquiries(seed, staff):

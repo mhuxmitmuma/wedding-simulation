@@ -74,7 +74,8 @@ def test_critical_path_and_slack():
     state = new_game()
     a = state.weddings[0]
     path = engine.critical_path(state, a)
-    assert path["T12"]["critical"]             # last task, due on the wedding week
+    assert path["T3"]["critical"]              # venue search: due in week 2, after the brief
+    assert path["T5"]["critical"]              # catering waits on the venue and is due week 3
     assert path["T4"]["slack"] > 0              # officiant has spare weeks
     assert not path["T4"]["critical"]
     # Speed counts: the venue search done by Sam (1.5) needs fewer weeks than unassigned (1.0)

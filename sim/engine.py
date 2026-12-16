@@ -20,7 +20,7 @@ from sim.scenarios import (
     DAY_POINTS_START, UNFIXED_PROBLEM_PENALTY, FIXED_PROBLEM_PENALTY,
     HAPPINESS_MIN, HAPPINESS_MAX, HAPPINESS_LABELS, TASK_NAMES,
     GANTT_ESTIMATE_HOURS, GANTT_ESTIMATE_SPEED, GANTT_CRITICAL_SLACK_WEEKS,
-    TASKS, CAPACITY_TIGHT_SHARE, CAPACITY_OVER_SHARE, build_wedding,
+    SAME_WEEK_START, TASKS, CAPACITY_TIGHT_SHARE, CAPACITY_OVER_SHARE, build_wedding,
 )
 import copy
 import math
@@ -612,64 +612,115 @@ def format_options(task):
     return "  ".join(f"{i}) {o.stars} stars ${o.price:,.0f}" for i, o in enumerate(task.options, 1))
 
 def work_week(state):
-    """Each person works their hours (40, or up to 50 on overtime) down their queue,
-    skipping tasks that weren't ready at the start of the week. Logs the hours on each task
-    (task.work, for the Gantt chart). advance_week and the Gantt forecast both use this."""
+    """Play the week's hours for everyone at once, hour by hour in effect. Each person works
+    the top task in their queue that is ready right now (40 hours, or up to 50 on overtime).
+    With SAME_WEEK_START on, a task unlocks the moment its last dependency finishes, whoever
+    finished it, and a person switches to a task higher in their queue as soon as it unlocks
+    (the half-done one keeps its progress). With it off, only tasks ready at the start of
+    the week are worked. Someone with nothing ready waits, unpaid, until something unlocks.
+    Logs the hours on each task (task.work, for the Gantt chart). advance_week and the Gantt
+    forecast both use this."""
     events = []
-    ready = {task_key(t) for w in state.weddings for t in w.tasks if is_ready(t, w)}
-    for staff_name, queue in state.queues.items():
-        staff = state.staff[staff_name]
-        if staff_name in state.training:
-            continue
-        hours_left = OVERTIME_MAX_HOURS if staff_name in state.overtime else BASE_HOURS
-        hours_used = 0
-        for key in list(queue):
-            if key not in ready:
+    week = state.week
+    finished_at = {}                 # task key -> hour of this week it finished
+    tasks = {task_key(t): (w, t) for w in state.weddings for t in w.tasks}
+
+    def ready_at(key, now):
+        wedding, task = tasks[key]
+        if task.done_week is not None or task.closed:
+            return False
+        for dep in task.depends_on:
+            dep_key = f"{wedding.id}:{dep}"
+            dep_task = tasks[dep_key][1]
+            if dep_task.done_week is None:
+                return False
+            if dep_task.done_week == week and dep_key in finished_at:
+                if not SAME_WEEK_START or finished_at[dep_key] > now + 1e-9:
+                    return False
+        return True
+
+    def need(task):
+        hours = task.effort_left
+        if task.keep_searching:
+            hours += SEARCH_CAP_HOURS - task.extra_search
+        return hours
+
+    def finish(staff_name, key, now):
+        wedding, task = tasks[key]
+        task.effort_left = 0
+        task.keep_searching = False
+        task.done_week = week
+        task.assigned = []
+        state.queues[staff_name].remove(key)
+        finished_at[key] = now
+        msg = f"{wedding.id}: {task.id} finished in week {week}"
+        if task.has_options:
+            task.options = roll_options(task, wedding,
+                                        rng_for(state.seed, wedding.id, f"options:{task.id}"))
+            state.pending_choices.append(key)
+            if task.extra_search:
+                msg += f" after {task.extra_search:g} extra search hours"
+            msg += f". Options: {format_options(task)}"
+        if task.has_tiers:
+            if task.tier:
+                charge_tier(wedding, task)
+                msg += f" ({task.tier}, ${task.price:,.0f})"
+            else:
+                state.pending_tiers.append(key)
+                msg += ". No tier picked yet: pick Budget, Standard or Premium"
+        events.append(msg)
+
+    def end_empty_tasks(now):
+        """A stopped search with nothing left ends as soon as it's ready, hours or not."""
+        for staff_name in workers:
+            for key in list(state.queues[staff_name]):
+                if need(tasks[key][1]) <= 1e-9 and ready_at(key, now):
+                    finish(staff_name, key, now)
+
+    workers = [name for name in state.queues if name not in state.training]
+    end_hour = {name: OVERTIME_MAX_HOURS if name in state.overtime else BASE_HOURS
+                for name in workers}
+    hours_used = {name: 0 for name in workers}
+    now = 0.0
+    while True:
+        end_empty_tasks(now)
+        current = {}                 # staff -> (key, hours they can put in before stopping)
+        for staff_name in workers:
+            if end_hour[staff_name] - now <= 1e-9:
                 continue
-            wedding, task = find_task(state, key)
-            need = task.effort_left
-            if task.keep_searching:
-                need += SEARCH_CAP_HOURS - task.extra_search
-            if need > 1e-9 and hours_left <= 0:
-                continue                 # a stopped search with nothing left still ends below
-            speed = staff.skills.get(task.skill, UNSKILLED_SPEED)
-            worked = min(hours_left, need / speed)
+            for key in state.queues[staff_name]:
+                if ready_at(key, now):
+                    task = tasks[key][1]
+                    speed = state.staff[staff_name].skills.get(task.skill, UNSKILLED_SPEED)
+                    current[staff_name] = (key, speed,
+                                           min(end_hour[staff_name] - now, need(task) / speed))
+                    break
+        if not current:
+            break
+        step = min(hours for _key, _speed, hours in current.values())
+        for staff_name, (key, speed, hours) in current.items():
+            wedding, task = tasks[key]
+            staff = state.staff[staff_name]
+            worked = step
             progress = worked * speed
             into_effort = min(progress, task.effort_left)
             task.effort_left -= into_effort
             if task.keep_searching:      # only a search that's switched on banks extra hours
                 task.extra_search = min(SEARCH_CAP_HOURS,
                                         round(task.extra_search + progress - into_effort, 6))
-            regular = max(0, min(worked, BASE_HOURS - hours_used))
+            regular = max(0, min(worked, BASE_HOURS - hours_used[staff_name]))
             wedding.spent += (regular + (worked - regular) * OVERTIME_PAY_MULT) * staff.hourly_rate
-            hours_used += worked
-            hours_left -= worked
+            hours_used[staff_name] += worked
             if worked > 1e-9:
-                log = task.work.setdefault(state.week, {})
+                log = task.work.setdefault(week, {})
                 log[staff_name] = round(log.get(staff_name, 0) + worked, 6)
+        now += step
+        for staff_name, (key, speed, hours) in current.items():
+            task = tasks[key][1]
             searching = task.keep_searching and task.extra_search < SEARCH_CAP_HOURS - 1e-9
             if task.effort_left <= 1e-9 and not searching:
-                task.effort_left = 0
-                task.keep_searching = False
-                task.done_week = state.week
-                task.assigned = []
-                queue.remove(key)
-                msg = f"{wedding.id}: {task.id} finished in week {state.week}"
-                if task.has_options:
-                    task.options = roll_options(task, wedding,
-                                                rng_for(state.seed, wedding.id, f"options:{task.id}"))
-                    state.pending_choices.append(key)
-                    if task.extra_search:
-                        msg += f" after {task.extra_search:g} extra search hours"
-                    msg += f". Options: {format_options(task)}"
-                if task.has_tiers:
-                    if task.tier:
-                        charge_tier(wedding, task)
-                        msg += f" ({task.tier}, ${task.price:,.0f})"
-                    else:
-                        state.pending_tiers.append(key)
-                        msg += ". No tier picked yet: pick Budget, Standard or Premium"
-                events.append(msg)
+                finish(staff_name, key, now)
+    end_empty_tasks(now)
     return events
 
 
@@ -688,8 +739,8 @@ def finish_training(state):
 
 
 def advance_week(state, rng=None):
-    """Play one week. Each person works their hours (40, or up to 50 on overtime) down
-    their queue, skipping tasks that weren't ready at the start of the week. Only hours
+    """Play one week. Each person works their hours (40, or up to 50 on overtime) on the
+    top ready task in their queue (see work_week for when a task unlocks). Only hours
     worked are paid, and hours past 40 cost 1.5x. Weddings falling this week are checked
     after the work (check_wedding). People in training do no work, draw
     no pay, and come back faster (and pricier). Overtime and training reset afterwards.
@@ -774,16 +825,32 @@ def weeks_left_estimate(state, task):
     return max(1, math.ceil(hours / (GANTT_ESTIMATE_HOURS * speed) - 1e-9))
 
 
+def weeks_of_work(state, task):
+    """Weeks of work the task still needs, as a fraction, at the assigned person's speed
+    (or the default)."""
+    if task.assigned:
+        speed = state.staff[task.assigned[0]].skills.get(task.skill, UNSKILLED_SPEED)
+    else:
+        speed = GANTT_ESTIMATE_SPEED
+    hours = task.effort_left
+    if task.keep_searching:
+        hours += SEARCH_CAP_HOURS - task.extra_search
+    return max(hours / (GANTT_ESTIMATE_HOURS * speed), 1e-6)
+
+
 def critical_path(state, wedding):
     """Slack in weeks for each unfinished task of a planned wedding: from the earliest week it
-    can finish (dependencies first, a week at a time, starting this week) to the latest it
-    may finish (its due week, and early enough for the tasks waiting on it). Returns task id
+    can finish (dependencies first, starting this week) to the latest it may finish (its due
+    week, and early enough for the tasks waiting on it). Time is counted in fractions of a
+    week: with SAME_WEEK_START on, a task can start the moment its dependencies finish;
+    with it off, only at the start of the next week. Returns task id
     -> dict(weeks_left, early_finish, slack, critical)."""
     if wedding.status != "planned":
         return {}
     tasks = {t.id: t for t in wedding.tasks}
     open_ids = [t.id for t in wedding.tasks if t.done_week is None and not t.closed]
-    dur = {tid: weeks_left_estimate(state, tasks[tid]) for tid in open_ids}
+    dur = {tid: weeks_of_work(state, tasks[tid]) for tid in open_ids}
+    # A point in time is weeks since the season began: week w runs from w - 1 to w.
     early = {}
 
     def early_finish(tid):
@@ -791,8 +858,11 @@ def critical_path(state, wedding):
         if task.done_week is not None:
             return task.done_week
         if tid not in early:
-            start = max([state.week] + [early_finish(d) + 1 for d in task.depends_on])
-            early[tid] = start + dur[tid] - 1
+            starts = [state.week - 1]
+            for d in task.depends_on:
+                ready = early_finish(d)
+                starts.append(ready if SAME_WEEK_START else math.ceil(ready - 1e-9))
+            early[tid] = max(starts) + dur[tid]
         return early[tid]
 
     late = {}
@@ -802,14 +872,18 @@ def critical_path(state, wedding):
             limits = [due_week(tasks[tid], wedding)]
             for other in open_ids:
                 if tid in tasks[other].depends_on:
-                    limits.append(late_finish(other) - dur[other])
+                    latest_start = late_finish(other) - dur[other]
+                    limits.append(latest_start if SAME_WEEK_START
+                                  else math.floor(latest_start + 1e-9))
             late[tid] = min(limits)
         return late[tid]
 
     out = {}
     for tid in open_ids:
-        slack = late_finish(tid) - early_finish(tid)
-        out[tid] = dict(weeks_left=dur[tid], early_finish=early_finish(tid), slack=slack,
+        finish_week = math.ceil(early_finish(tid) - 1e-9)
+        slack = math.floor(late_finish(tid) - early_finish(tid) + 1e-9)
+        out[tid] = dict(weeks_left=weeks_left_estimate(state, tasks[tid]),
+                        early_finish=finish_week, slack=slack,
                         critical=slack <= GANTT_CRITICAL_SLACK_WEEKS)
     return out
 

@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from sim import scenarios
 from sim.game import apply, new_game, view
 from sim.engine import capacity_check, season_over
 from sim.scenarios import (build_state, min_weeks_needed, INQUIRY_COUNT, INQUIRY_ARRIVE_WEEKS,
@@ -42,9 +43,13 @@ def test_offers_follow_the_seed():
     assert a.inquiries != c.inquiries
 
 
-def test_min_weeks_counts_the_dependency_chain():
-    # T1 > T3 > T5 > T10 > T11 > T12: six tasks in a row, each fits in one week for Sam
-    assert min_weeks_needed(build_state().staff) == 6
+def test_min_weeks_counts_the_dependency_chain(monkeypatch):
+    # T1 > T3 > T5 > T10 > T11 > T12 at most effort for Sam (60 work hours a week):
+    # 20 + 81 + 61 + 12 + 28 + 16 = 218 hours, so 4 weeks when each task starts the moment
+    # the last one finishes, and 8 when each waits for the next week (T3 and T5 take 2 each).
+    assert min_weeks_needed(build_state().staff) == 4
+    monkeypatch.setattr(scenarios, "SAME_WEEK_START", False)
+    assert min_weeks_needed(build_state().staff) == 8
 
 
 def test_offer_blocks_the_week_until_answered():
