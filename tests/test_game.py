@@ -1,0 +1,209 @@
+"""The interface layer: commands in, plain-data view and typed events out."""
+import json
+
+import pytest
+
+from sim.game import apply, new_game, view, COMMANDS
+from sim.cli import parse
+
+
+def queue_everything(state):
+    """Sam and Pat take wedding A, Jo takes wedding B, in task order."""
+    for i, task in enumerate(state.weddings[0].tasks):
+        assert apply(state, {"type": "queue", "staff": "Sam" if i % 2 == 0 else "Pat",
+                             "task": f"A:{task.id}"})["ok"]
+    for task in state.weddings[1].tasks:
+        assert apply(state, {"type": "queue", "staff": "Jo", "task": f"B:{task.id}"})["ok"]
+
+
+def answer(state, result, pay=True):
+    """Answer every pending decision: nicer option, go ahead, pay (or not) to fix."""
+    events = []
+    while result["view"]["pending"]:
+        p = result["view"]["pending"][0]
+        cmd = {"choose_option": {"type": "choose_option", "task": p.get("task"), "option": 2},
+               "decide_wedding": {"type": "decide_wedding", "wedding": p["wedding"],
+                                  "choice": "go_ahead"},
+               "answer_fix": {"type": "answer_fix", "wedding": p["wedding"], "pay": pay}}[p["type"]]
+        result = apply(state, cmd)
+        assert result["ok"], result["error"]
+        events += result["events"]
+    return result, events
+
+
+def play_season(seed=1, pay=True):
+    state = new_game(seed)
+    queue_everything(state)
+    events = []
+    while not view(state)["season_over"]:
+        result = apply(state, {"type": "end_week"})
+        assert result["ok"], result["error"]
+        events += result["events"]
+        _, more = answer(state, result, pay)
+        events += more
+    return state, events
+
+
+# --- Commands ------------------------------------------------------------------
+
+def test_queue_command_changes_state_and_view():
+    state = new_game()
+    result = apply(state, {"type": "queue", "staff": "Sam", "task": "a:t1"})
+    assert result["ok"] and result["error"] is None
+    assert state.queues["Sam"] == ["A:T1"]
+    assert result["view"]["staff"][0]["queue"] == ["A:T1"]
+
+
+@pytest.mark.parametrize("command, error", [
+    ({"type": "dance"}, "Unknown command 'dance'."),
+    ({}, "Unknown command None."),
+    ({"type": "queue", "staff": "Sam"}, "queue needs task."),
+    ({"type": "queue", "staff": "Bob", "task": "A:T1"}, "No staff member called Bob."),
+    ({"type": "queue", "staff": "Sam", "task": "A:T99"}, "No task called A:T99."),
+    ({"type": "overtime", "staff": "Sam", "on": "yes"}, "'on' must be true or false."),
+    ({"type": "choose_option", "task": "A:T3", "option": 3}, "Pick option 1 or 2."),
+    ({"type": "decide_wedding", "wedding": "A", "choice": "maybe"}, "Choice must be postpone or go_ahead."),
+    ({"type": "answer_fix", "wedding": "A", "pay": True}, "Wedding A has no fix prompt waiting."),
+])
+def test_bad_commands_give_an_error_and_change_nothing(command, error):
+    state = new_game()
+    before = json.dumps(view(state))
+    result = apply(state, command)
+    assert not result["ok"]
+    assert result["error"] == error
+    assert result["events"] == []
+    assert json.dumps(view(state)) == before
+
+
+def test_failed_command_rolls_back_partial_changes():
+    state = new_game()
+    apply(state, {"type": "queue", "staff": "Sam", "task": "A:T1"})
+    apply(state, {"type": "queue", "staff": "Sam", "task": "A:T3"})
+    apply(state, {"type": "end_week"})
+    apply(state, {"type": "end_week"})       # venue search ends with options waiting
+    assert state.pending_choices
+    result = apply(state, {"type": "end_week"})
+    assert not result["ok"] and "Pick an option" in result["error"]
+    assert state.week == 3
+
+
+def test_move_reorders_a_queue():
+    state = new_game()
+    for key in ("A:T1", "A:T2", "A:T3"):
+        apply(state, {"type": "queue", "staff": "Sam", "task": key})
+    assert apply(state, {"type": "move", "staff": "Sam", "task": "A:T3", "position": 0})["ok"]
+    assert state.queues["Sam"] == ["A:T3", "A:T1", "A:T2"]
+    bad = apply(state, {"type": "move", "staff": "Sam", "task": "A:T3", "position": 5})
+    assert bad["error"] == "Pick a spot from 1 to 3."
+
+
+def test_every_command_has_help_and_fields():
+    for kind, (fields, help_text, handler) in COMMANDS.items():
+        assert help_text and callable(handler)
+
+
+# --- Events --------------------------------------------------------------------
+
+def test_a_season_plays_through_commands_alone():
+    state, events = play_season()
+    kinds = {e["type"] for e in events}
+    assert {"task_done", "options_ready", "option_booked", "day_started", "day_segment",
+            "day_over", "week_ended"} <= kinds
+    assert all(w.status == "held" for w in state.weddings)
+    assert state.log == events
+
+
+def test_every_event_has_week_type_and_text():
+    _, events = play_season()
+    for e in events:
+        assert isinstance(e["week"], int) and e["type"] and e["text"]
+
+
+def test_answers_count_toward_the_week_just_played():
+    state = new_game()
+    apply(state, {"type": "queue", "staff": "Sam", "task": "A:T1"})
+    apply(state, {"type": "queue", "staff": "Sam", "task": "A:T3"})
+    apply(state, {"type": "end_week"})
+    apply(state, {"type": "end_week"})
+    result = apply(state, {"type": "choose_option", "task": "A:T3", "option": 1})
+    assert result["events"][0]["type"] == "option_booked"
+    assert result["events"][0]["week"] == 2
+    assert [e["type"] for e in result["view"]["last_week"]][-1] == "option_booked"
+
+
+def test_day_events_come_in_hour_order_with_problems_and_fixes():
+    _, events = play_season()
+    day_a = [e for e in events if e.get("wedding") == "A" and e["type"] in
+             ("day_started", "day_segment", "problem", "fix_result", "day_over")]
+    assert day_a[0]["type"] == "day_started" and day_a[-1]["type"] == "day_over"
+    hours = [e["hour"] for e in day_a if e["type"] == "day_segment"]
+    assert hours == [12, 14, 15, 17, 19, 20, 23]
+    problems = [i for i, e in enumerate(day_a) if e["type"] == "problem"]
+    for i in problems:                       # each problem's answer comes right after it
+        assert day_a[i + 1]["type"] == "fix_result"
+
+
+def test_failed_wedding_event():
+    state = new_game()
+    for _ in range(6):
+        result = apply(state, {"type": "end_week"})
+    failed = [e for e in result["events"] if e["type"] == "wedding_failed"]
+    assert failed and failed[0]["wedding"] == "A"
+    assert "T1" in failed[0]["missing"]
+
+
+# --- View ----------------------------------------------------------------------
+
+def test_view_is_plain_json():
+    state, _ = play_season()
+    json.dumps(view(new_game()))
+    json.dumps(view(state))
+
+
+def test_view_pending_lists_the_decision():
+    state = new_game()
+    apply(state, {"type": "queue", "staff": "Sam", "task": "A:T1"})
+    apply(state, {"type": "queue", "staff": "Sam", "task": "A:T3"})
+    apply(state, {"type": "end_week"})
+    v = apply(state, {"type": "end_week"})["view"]
+    assert not v["can_end_week"]
+    p = v["pending"][0]
+    assert p["type"] == "choose_option" and p["task"] == "A:T3"
+    assert [o["number"] for o in p["options"]] == [1, 2]
+
+
+def test_view_task_statuses():
+    state = new_game()
+    tasks = {t["key"]: t for t in view(state)["weddings"][0]["tasks"]}
+    assert tasks["A:T1"]["status"] == "risk"        # due this week
+    assert tasks["A:T3"]["status"] == "wait"
+    state.week = 3
+    tasks = {t["key"]: t for t in view(state)["weddings"][0]["tasks"]}
+    assert tasks["A:T1"]["status"] == "late"
+    assert tasks["A:T2"]["status"] == "late"        # past due beats waiting
+    assert tasks["A:T2"]["waiting_on"] == ["T1"]
+
+
+def test_view_totals_and_happiness_after_a_season():
+    state, _ = play_season()
+    v = view(state)
+    assert v["season_over"] and v["totals"]["weddings_held"] == 2
+    for w in v["weddings"]:
+        assert w["happiness"]["total"] == sum(w["happiness"][k] for k in
+                                              ("on_time", "quality", "look", "day", "postponed"))
+        assert all(s["state"] == "played" for s in w["day"]["segments"])
+
+
+# --- Terminal parsing ------------------------------------------------------------
+
+@pytest.mark.parametrize("line, command", [
+    ("queue Sam A:T1", {"type": "queue", "staff": "Sam", "task": "A:T1"}),
+    ("move Sam A:T1 2", {"type": "move", "staff": "Sam", "task": "A:T1", "position": 1}),
+    ("overtime Pat on", {"type": "overtime", "staff": "Pat", "on": True}),
+    ("search A:T3 off", {"type": "search", "task": "A:T3", "on": False}),
+    ("next", {"type": "end_week"}),
+    ("quit", "quit"),
+    ("dance", None),
+])
+def test_cli_parses_lines_into_commands(line, command):
+    assert parse(line) == command

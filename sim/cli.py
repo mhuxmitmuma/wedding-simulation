@@ -1,76 +1,67 @@
-"""Terminal version of the game: show the week, take queue changes, advance.
+"""Terminal version of the game. It drives the game only through sim.game (commands in,
+view and events out), the same way the web page will.
 
 Run from the repo root with:  python -m sim.cli
 """
-from sim.engine import (advance_week, is_ready, find_task, queue_task, unqueue_task,
-                        set_overtime, start_training, cancel_training, set_keep_searching,
-                        choose_option, format_options, SEARCH_CAP_HOURS, profit, due_week,
-                        decide_wedding, find_wedding, unfinished, postpone_cost, can_postpone,
-                        answer_fix, happiness, happiness_max)
-from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, MAX_TRAININGS,
-                           OVERTIME_MAX_HOURS, OVERTIME_PAY_MULT, TRAINING_SPEED_GAIN,
-                           TRAINING_RATE_RAISE, MAX_POSTPONEMENTS, POSTPONE_HAPPINESS)
+from sim.game import new_game, apply, view
+from sim.scenarios import (OVERTIME_MAX_HOURS, OVERTIME_PAY_MULT, TRAINING_SPEED_GAIN,
+                           TRAINING_RATE_RAISE, MAX_POSTPONEMENTS)
+from sim.engine import SEARCH_CAP_HOURS
+
+STATUS_WORDS = {"done": "done", "late": "late", "risk": "at risk", "ok": "on track",
+                "wait": "waiting", "closed": "never finished"}
 
 
-def print_status(state):
-    if state.week > SEASON_WEEKS:
+def print_status(v):
+    if v["season_over"]:
         print("\n=== Season over ===")
     else:
-        print(f"\n=== Week {state.week} of {SEASON_WEEKS} ===")
-    for wedding in state.weddings:
-        amount, share = profit(wedding)
-        when = f"week {wedding.wedding_week}"
-        if wedding.postponements:
-            when += f" (planned {wedding.planned_week}, postponed {wedding.postponements}x)"
-        state_word = {"planned": "", "held": " HELD", "failed": " FAILED"}[wedding.status]
-        if wedding.status != "planned":
-            score = happiness(wedding)
-            state_word += f", happiness {score['total']:g} ({score['label']})"
-        print(f"Wedding {wedding.id}{state_word}: {when}, {wedding.guests} guests, "
-              f"fee ${wedding.fee:,.0f}, spent ${wedding.spent:,.0f}, "
-              f"profit ${amount:,.0f} ({share:.0%})")
-        for task in wedding.tasks:
-            due = due_week(task, wedding)
-            if task.closed:
+        print(f"\n=== Week {v['week']} of {v['season_weeks']} ===")
+    for w in v["weddings"]:
+        when = f"week {w['wedding_week']}"
+        if w["postponements"]:
+            when += f" (planned {w['planned_week']}, postponed {w['postponements']}x)"
+        state_word = {"planned": "", "held": " HELD", "failed": " FAILED"}[w["status"]]
+        if w["happiness"]:
+            state_word += f", happiness {w['happiness']['total']:g} ({w['happiness']['label']})"
+        print(f"Wedding {w['id']}{state_word}: {when}, {w['guests']} guests, "
+              f"fee ${w['fee']:,.0f}, spent ${w['spent']:,.0f}, "
+              f"profit ${w['profit']:,.0f} ({w['profit_share']:.0%})")
+        for t in w["tasks"]:
+            if t["status"] == "closed":
                 status = "never finished"
-            elif task.done_week is not None:
-                status = f"done week {task.done_week}"
-                if task.done_week > due:
-                    status += " (late)"
-            elif is_ready(task, wedding):
-                status = f"{task.effort_left:g}h left"
-                if state.week > due:
-                    status += " (late)"
+            elif t["done_week"] is not None:
+                status = f"done week {t['done_week']}" + (" (late)" if t["status"] == "late" else "")
+            elif t["status"] == "wait":
+                status = f"waiting on {', '.join(t['waiting_on'])}"
             else:
-                status = f"waiting on {', '.join(task.depends_on)}"
+                status = f"{t['hours_left']:g}h left" + (" (late)" if t["status"] == "late" else "")
             extra = ""
-            if task.stars:
-                extra = f"  {task.stars} stars, ${task.price:,.0f}"
-            elif task.has_options and task.done_week is None and (
-                    task.keep_searching or task.extra_search):
-                extra = f"  searching +{task.extra_search:g}h" + ("" if task.keep_searching else " (stopping)")
-            who = ", ".join(task.assigned) or "-"
-            name = TASK_NAMES[task.id] + (" *" if task.required else "")
-            print(f"  {wedding.id}:{task.id:<4}{name:<27} due wk {due:<3}"
-                  f"{status:<24} {who:<4}{extra}")
-    for name, staff in state.staff.items():
-        speed = max(staff.skills.values())
-        queue = " > ".join(state.queues.get(name, [])) or "(empty)"
-        flags = " TRAINING" if name in state.training else " OT" if name in state.overtime else ""
-        print(f"  {name} (speed {speed:g}, ${staff.hourly_rate:g}/h, "
-              f"trained {staff.trainings}/{MAX_TRAININGS}){flags}: {queue}")
+            if t["stars"]:
+                extra = f"  {t['stars']} stars, ${t['price']:,.0f}"
+            elif t["has_options"] and t["done_week"] is None and (
+                    t["keep_searching"] or t["extra_search"]):
+                extra = f"  searching +{t['extra_search']:g}h" + ("" if t["keep_searching"] else " (stopping)")
+            name = t["name"] + (" *" if t["required"] else "")
+            print(f"  {t['key']:<6}{name:<27} due wk {t['due_week']:<3}"
+                  f"{status:<24} {t['assigned'] or '-':<4}{extra}")
+    for s in v["staff"]:
+        queue = " > ".join(s["queue"]) or "(empty)"
+        flags = " TRAINING" if s["training"] else " OT" if s["overtime"] else ""
+        print(f"  {s['name']} (speed {s['speed']:g}, ${s['rate']:g}/h, "
+              f"trained {s['trainings']}/{s['max_trainings']}){flags}: {queue}")
     print("  * required: the wedding fails if it isn't finished by the wedding")
-    if state.week > SEASON_WEEKS:
-        total = sum(profit(w)[0] for w in state.weddings)
-        fees = sum(w.fee for w in state.weddings)
-        print(f"Season profit: ${total:,.0f} ({total / fees:.0%} of fees)")
-        scores = [happiness(w)["total"] for w in state.weddings]
-        print(f"Average happiness: {sum(scores) / len(scores):.1f}")
+    if v["season_over"]:
+        t = v["totals"]
+        print(f"Season profit: ${t['profit']:,.0f} ({t['profit_share']:.0%} of fees)")
+        if t["average_happiness"] is not None:
+            print(f"Average happiness: {t['average_happiness']:.1f}")
 
 
 HELP = f"""Commands:
   queue <staff> <task>    add a task to the end of someone's queue, e.g. queue Sam A:T1
   unqueue <staff> <task>  take it out of their queue
+  move <staff> <task> <n> move a queued task to spot n (1 = worked first)
   search <task> on|off    venue or catering: keep searching past the effort for better options
                           (up to {SEARCH_CAP_HOURS:g} extra hours); switched off, it ends the next week
   overtime <staff> on|off up to {OVERTIME_MAX_HOURS} hours this week, extra hours at {OVERTIME_PAY_MULT:g}x pay (resets weekly)
@@ -80,132 +71,120 @@ HELP = f"""Commands:
   quit                    stop"""
 
 
-def handle(state, line):
-    """Run one command. Returns False when the player wants to quit."""
+def parse(line):
+    """Turn a typed line into a command dict, 'quit', or None if it isn't one."""
     parts = line.split()
     if not parts:
-        return True
-    cmd = parts[0].lower()
+        return {}
+    cmd, args = parts[0].lower(), parts[1:]
+    onoff = {"on": True, "off": False}
     if cmd == "quit":
+        return "quit"
+    if cmd == "next" and not args:
+        return {"type": "end_week"}
+    if cmd in ("queue", "unqueue") and len(args) == 2:
+        return {"type": cmd, "staff": args[0], "task": args[1]}
+    if cmd == "move" and len(args) == 3 and args[2].isdigit():
+        return {"type": "move", "staff": args[0], "task": args[1], "position": int(args[2]) - 1}
+    if cmd == "overtime" and len(args) == 2 and args[1].lower() in onoff:
+        return {"type": "overtime", "staff": args[0], "on": onoff[args[1].lower()]}
+    if cmd in ("train", "untrain") and len(args) == 1:
+        return {"type": cmd, "staff": args[0]}
+    if cmd == "search" and len(args) == 2 and args[1].lower() in onoff:
+        return {"type": "search", "task": args[0], "on": onoff[args[1].lower()]}
+    return None
+
+
+def print_events(events):
+    for event in events:
+        if event["type"] in ("option_booked", "fix_result", "problem") or event["type"] == "day_segment":
+            print("   ", event["text"])
+        elif event["type"] not in ("week_ended", "options_ready"):   # the prompt shows options
+            print(" *", event["text"])
+
+
+def handle(state, line, ask=input):
+    """Run one typed line. Returns False when the player wants to quit."""
+    command = parse(line)
+    if command == "quit":
         return False
-    if cmd == "next":
-        for event in advance_week(state) or ["Nothing finished this week."]:
-            print(" *", event)
-        while state.pending_choices or state.pending_weddings or state.pending_fixes:
-            ask_choices(state)
-            ask_weddings(state)
-            ask_fixes(state)
-        show_new_cards(state)
+    if command == {}:
         return True
-    if cmd in ("queue", "unqueue") and len(parts) == 3:
-        name, key = parts[1], parts[2].upper()
-        if name not in state.staff:
-            print(f"No staff member called {name}.")
-            return True
-        try:
-            (queue_task if cmd == "queue" else unqueue_task)(state, name, key)
-        except ValueError as err:
-            print(err)
+    if command is None:
+        print(HELP)
         return True
-    if cmd == "overtime" and len(parts) == 3 and parts[2].lower() in ("on", "off"):
-        try:
-            set_overtime(state, parts[1], parts[2].lower() == "on")
-        except ValueError as err:
-            print(err)
+    result = apply(state, command)
+    if not result["ok"]:
+        print(result["error"])
         return True
-    if cmd in ("train", "untrain") and len(parts) == 2:
-        try:
-            if cmd == "train":
-                note = start_training(state, parts[1])
-                if note:
-                    print(note)
-            else:
-                cancel_training(state, parts[1])
-        except ValueError as err:
-            print(err)
-        return True
-    if cmd == "search" and len(parts) == 3 and parts[2].lower() in ("on", "off"):
-        try:
-            set_keep_searching(state, parts[1].upper(), parts[2].lower() == "on")
-        except ValueError as err:
-            print(err)
-        return True
-    print(HELP)
+    if command["type"] == "end_week":
+        shown = [e for e in result["events"] if e["type"] != "week_ended"]
+        print_events(shown or [{"type": "note", "text": "Nothing finished this week."}])
+        answer_pending(state, result, ask)
     return True
 
 
-def ask_choices(state, ask=input):
-    """Make the player pick an option for every search that just ended."""
-    for key in list(state.pending_choices):
-        wedding, task = find_task(state, key)
-        print(f"\n{key} {TASK_NAMES[task.id]} for wedding {wedding.id}: {format_options(task)}")
-        while True:
-            answer = ask("Pick 1 or 2: ").strip()
-            if answer not in ("1", "2"):
-                print("Type 1 or 2.")
-                continue
-            option = choose_option(state, key, int(answer) - 1)
-            print(f"Booked {option.stars} stars for ${option.price:,.0f}.")
-            break
-
-
-def ask_weddings(state, ask=input):
-    """Postpone or go ahead, for every wedding with only optional tasks unfinished."""
-    for wedding_id in list(state.pending_weddings):
-        wedding = find_wedding(state, wedding_id)
-        missing = ", ".join(f"{t.id} {TASK_NAMES[t.id]}" for t in unfinished(wedding, required=False))
-        left = MAX_POSTPONEMENTS - wedding.postponements
-        print(f"\nWedding {wedding.id} is this week, but these aren't finished: {missing}.")
-        print(f"  p) postpone one week: ${postpone_cost(wedding):,.0f}, {POSTPONE_HAPPINESS} happiness "
-              f"({left} of {MAX_POSTPONEMENTS} postponements left)")
-        print("  g) go ahead: each unfinished task causes a problem on the day")
-        while True:
-            answer = ask("Postpone or go ahead? [p/g]: ").strip().lower()
-            if answer in ("p", "g"):
-                for line in decide_wedding(state, wedding.id, postpone=answer == "p"):
-                    print(" *", line)
-                break
-            print("Type p or g.")
-
-
-def ask_fixes(state, ask=input):
-    """Pay to fix, or leave it, for every wedding day paused on a problem."""
-    while state.pending_fixes:
-        wedding = find_wedding(state, state.pending_fixes[0])
-        problem = wedding.day.pending
-        while True:
-            answer = ask(f"Pay ${problem.fix_cost:,.0f} to fix it? "
-                         f"({problem.fix_chance:.0%} chance it works) [y/n]: ").strip().lower()
-            if answer in ("y", "n"):
-                break
-            print("Type y or n.")
-        for line in answer_fix(state, wedding.id, pay=answer == "y"):
-            print(" *", line)
-
-
-_cards_shown = set()
-
-
-def show_new_cards(state):
-    """A happiness card for each wedding whose day just ended (or that just failed)."""
-    for wedding in state.weddings:
-        over = wedding.status == "failed" or (wedding.day and wedding.day.done)
-        if not over or wedding.id in _cards_shown:
+def answer_pending(state, result, ask=input):
+    """Ask every decision the week left waiting, then show the results cards."""
+    events = list(result["events"])
+    while result["view"]["pending"]:
+        p = result["view"]["pending"][0]
+        command = {"choose_option": ask_option, "decide_wedding": ask_wedding,
+                   "answer_fix": ask_fix}[p["type"]](p, ask)
+        result = apply(state, command)
+        if not result["ok"]:
+            print(result["error"])
             continue
-        _cards_shown.add(wedding.id)
-        print_card(wedding)
+        print_events(result["events"])
+        events += result["events"]
+    for event in events:
+        if event["type"] in ("day_over", "wedding_failed"):
+            wedding = next(w for w in result["view"]["weddings"] if w["id"] == event["wedding"])
+            print_card(wedding)
 
 
-def print_card(wedding):
-    score = happiness(wedding)
-    amount, share = profit(wedding)
-    print(f"\n--- Wedding {wedding.id} results ---")
-    print(f"  Profit     ${amount:,.0f} ({share:.0%} of the fee)")
+def ask_option(p, ask):
+    offers = "  ".join(f"{o['number']}) {o['stars']} stars ${o['price']:,.0f}" for o in p["options"])
+    print(f"\n{p['task']} {p['name']} for wedding {p['wedding']}: {offers}")
+    while True:
+        answer = ask("Pick 1 or 2: ").strip()
+        if answer in ("1", "2"):
+            return {"type": "choose_option", "task": p["task"], "option": int(answer)}
+        print("Type 1 or 2.")
+
+
+def ask_wedding(p, ask):
+    missing = ", ".join(f"{m['task']} {m['name']}" for m in p["missing"])
+    print(f"\nWedding {p['wedding']} is this week, but these aren't finished: {missing}.")
+    print(f"  p) postpone one week: ${p['postpone_cost']:,.0f}, {p['postpone_happiness']} happiness "
+          f"({p['postponements_left']} of {MAX_POSTPONEMENTS} postponements left)")
+    print("  g) go ahead: each unfinished task causes a problem on the day")
+    while True:
+        answer = ask("Postpone or go ahead? [p/g]: ").strip().lower()
+        if answer in ("p", "g"):
+            return {"type": "decide_wedding", "wedding": p["wedding"],
+                    "choice": "postpone" if answer == "p" else "go_ahead"}
+        print("Type p or g.")
+
+
+def ask_fix(p, ask):
+    while True:
+        answer = ask(f"Pay ${p['fix_cost']:,.0f} to fix it? "
+                     f"({p['fix_chance']:.0%} chance it works) [y/n]: ").strip().lower()
+        if answer in ("y", "n"):
+            return {"type": "answer_fix", "wedding": p["wedding"], "pay": answer == "y"}
+        print("Type y or n.")
+
+
+def print_card(w):
+    score = w["happiness"]
+    print(f"\n--- Wedding {w['id']} results ---")
+    print(f"  Profit     ${w['profit']:,.0f} ({w['profit_share']:.0%} of the fee)")
     print(f"  Happiness  {score['total']:g} ({score['label']})")
-    if wedding.status == "failed":
+    if w["status"] == "failed":
         print("    The wedding failed, so happiness is 0.")
         return
-    most = happiness_max(wedding)
+    most = score["max"]
     print(f"    On time        {score['on_time']:g} / {most['on_time']:g}")
     print(f"    Quality        {score['quality']:g} / {most['quality']:g}")
     print(f"    Look and feel  {score['look']:g} / {most['look']:g} (placeholder until decor and music tiers)")
@@ -215,10 +194,10 @@ def print_card(wedding):
 
 
 def main():
-    state = build_state()
+    state = new_game()
     print(HELP)
-    while state.week <= SEASON_WEEKS:
-        print_status(state)
+    while not view(state)["season_over"]:
+        print_status(view(state))
         try:
             line = input("> ")
         except EOFError:
@@ -226,7 +205,7 @@ def main():
         if not handle(state, line):
             break
     else:
-        print_status(state)
+        print_status(view(state))
 
 
 if __name__ == "__main__":
