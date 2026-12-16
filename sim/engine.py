@@ -12,7 +12,9 @@ from sim.scenarios import (
     RUN_SHEET_TASK, RUN_SHEET_PENALTY, FIX_COST_MIN, FIX_COST_SHARE,
     FIX_SUCCESS_FINISHED, FIX_SUCCESS_UNFINISHED,
     REQUIRED_ON_TIME_POINTS, OPTIONAL_ON_TIME_POINTS, LATE_POINTS_SHARE,
-    QUALITY_POINTS_PER_STAR, LOOK_TASKS, LOOK_POINTS_IF_DONE,
+    QUALITY_POINTS_PER_STAR, LOOK_POINTS,
+    RISKS, BACKUP_VENDORS, BACKUP_VENDOR_PRICE, BACKUP_VENDOR_FIX_MULT,
+    RISK_RAMP_START_WEEKS, RISK_RAMP_PER_WEEK, RISK_RAMP_FROM_ORIGINAL_DATE, TIER_PRICES,
     DAY_POINTS_START, UNFIXED_PROBLEM_PENALTY, FIXED_PROBLEM_PENALTY,
     HAPPINESS_MIN, HAPPINESS_MAX, HAPPINESS_LABELS, TASK_NAMES,
 )
@@ -187,9 +189,13 @@ def run_sheet_trouble(wedding):
     sheet = find_task_by_id(wedding, RUN_SHEET_TASK)
     return sheet is not None and (sheet.done_week is None or is_late(sheet, wedding))
 
-def fix_cost(task):
-    """At least FIX_COST_MIN, or FIX_COST_SHARE of what the task's vendor cost."""
-    return round(max(FIX_COST_MIN, FIX_COST_SHARE * (task.price or 0)))
+def fix_cost(task, wedding=None):
+    """At least FIX_COST_MIN, or FIX_COST_SHARE of what the task's vendor cost. The backup
+    vendor list then multiplies it by BACKUP_VENDOR_FIX_MULT (so it can drop below the minimum)."""
+    cost = max(FIX_COST_MIN, FIX_COST_SHARE * (task.price or 0))
+    if wedding is not None and BACKUP_VENDORS in wedding.risks_bought:
+        cost *= BACKUP_VENDOR_FIX_MULT
+    return round(cost)
 
 def roll_problems(state, wedding):
     """Roll every linked task once, segment by segment, from the wedding's own day generator.
@@ -208,21 +214,53 @@ def roll_problems(state, wedding):
             if rng.random() < min(1.0, chance):
                 never = task.done_week is None
                 problems.append(Problem(
-                    task_id=task_id, segment=index, hour=hour, fix_cost=fix_cost(task),
+                    task_id=task_id, segment=index, hour=hour, fix_cost=fix_cost(task, wedding),
                     fix_chance=FIX_SUCCESS_UNFINISHED if never else FIX_SUCCESS_FINISHED,
                     unfinished=never))
     return problems
 
+def risk_segment(hour):
+    """Index of the segment a risk at this hour falls in: the last one starting at or before it."""
+    return max(i for i, (start, _name, _linked) in enumerate(SEGMENTS) if start <= hour)
+
+def risks_offered(wedding):
+    """Risk ids that can hit this wedding (rain only outdoors)."""
+    return [rid for rid, risk in RISKS.items() if wedding.outdoor or not risk["outdoor_only"]]
+
+def roll_risks(state, wedding):
+    """Roll each day-of risk once, each from its own generator, so buying one cover never
+    shifts another roll. Returns (uncovered hits, covered hits) as Problems."""
+    hits, covered = [], []
+    for rid in risks_offered(wedding):
+        risk = RISKS[rid]
+        if rng_for(state.seed, wedding.id, f"risk:{rid}").random() >= risk["odds"]:
+            continue
+        problem = Problem(task_id=None, risk_id=rid, segment=risk_segment(risk["hour"]),
+                          hour=risk["hour"], fix_cost=risk["fix_cost"],
+                          fix_chance=risk["fix_chance"], unfinished=False)
+        (covered if rid in wedding.risks_bought else hits).append(problem)
+    return hits, covered
+
 def start_day(state, wedding):
-    """The wedding goes ahead: close its tasks, roll the day's problems and play until the
-    first fix prompt (or the end). Returns log lines."""
+    """The wedding goes ahead: close its tasks, roll the day's task problems and risks, and
+    play until the first fix prompt (or the end). Returns log lines. Within a segment, task
+    problems come before risks."""
     close_wedding(state, wedding, "held")
-    wedding.day = Day(problems=roll_problems(state, wedding))
+    hits, covered = roll_risks(state, wedding)
+    problems = sorted(roll_problems(state, wedding) + hits, key=lambda p: p.segment)
+    wedding.day = Day(problems=problems, covered=covered)
     return play_day(state, wedding)
 
 def describe_problem(problem):
+    if problem.risk_id:
+        return RISKS[problem.risk_id]["text"]
     done_text, never_text = PROBLEM_TEXT.get(problem.task_id, ("Something went wrong.",) * 2)
     return never_text if problem.unfinished else done_text
+
+def problem_title(problem):
+    if problem.risk_id:
+        return RISKS[problem.risk_id]["name"]
+    return f"{problem.task_id} {TASK_NAMES[problem.task_id]}"
 
 def play_day(state, wedding):
     """Play segments in order. At the next unanswered problem, stop and wait in
@@ -233,14 +271,16 @@ def play_day(state, wedding):
         hour, name, _linked = SEGMENTS[day.segment]
         if not day.announced:
             events.append(f"{hour}:00 {name}")
+            for hit in day.covered:
+                if hit.segment == day.segment:
+                    events.append("  " + RISKS[hit.risk_id]["covered_text"].format(hour=hit.hour))
             day.announced = True
         problem = next((p for p in day.problems
                         if p.segment == day.segment and p.paid is None), None)
         if problem:
             day.pending = problem
             state.pending_fixes.append(wedding.id)
-            events.append(f"  Problem with {problem.task_id} {TASK_NAMES[problem.task_id]}: "
-                          f"{describe_problem(problem)}")
+            events.append(f"  Problem with {problem_title(problem)}: {describe_problem(problem)}")
             return events
         day.segment += 1
         day.announced = False
@@ -261,7 +301,7 @@ def answer_fix(state, wedding_id, pay):
     problem.paid = pay
     if pay:
         wedding.spent += problem.fix_cost
-        rng = rng_for(state.seed, wedding.id, f"fix:{problem.task_id}")
+        rng = rng_for(state.seed, wedding.id, f"fix:{problem.risk_id or problem.task_id}")
         problem.fixed = rng.random() < problem.fix_chance
         line = (f"  Paid ${problem.fix_cost:,.0f}: "
                 + ("fixed." if problem.fixed else "the fix didn't work."))
@@ -280,7 +320,7 @@ def happiness_max(wedding):
         on_time=sum(REQUIRED_ON_TIME_POINTS if t.required else OPTIONAL_ON_TIME_POINTS
                     for t in wedding.tasks),
         quality=sum(5 * QUALITY_POINTS_PER_STAR for t in wedding.tasks if t.has_options),
-        look=sum(LOOK_POINTS_IF_DONE for t in wedding.tasks if t.id in LOOK_TASKS),
+        look=sum(max(LOOK_POINTS.values()) for t in wedding.tasks if t.has_tiers),
         day=DAY_POINTS_START)
 
 def happiness(wedding):
@@ -296,8 +336,8 @@ def happiness(wedding):
             continue
         on_time += points * LATE_POINTS_SHARE if is_late(task, wedding) else points
     quality = sum((t.stars or 0) * QUALITY_POINTS_PER_STAR for t in wedding.tasks if t.has_options)
-    look = sum(LOOK_POINTS_IF_DONE for t in wedding.tasks
-               if t.id in LOOK_TASKS and t.done_week is not None)
+    look = sum(LOOK_POINTS.get(t.tier, 0) for t in wedding.tasks
+               if t.has_tiers and t.done_week is not None)
     problems = wedding.day.problems if wedding.day else []
     answered = [p for p in problems if p.paid is not None]
     fixed = sum(1 for p in answered if p.fixed)
@@ -314,6 +354,93 @@ def round_half_up(x):
 
 def clamp(x, lo, hi):
     return min(hi, max(lo, x))
+
+# --- Risk purchases --------------------------------------------------------------------
+
+def risk_base_price(risk_id):
+    if risk_id == BACKUP_VENDORS:
+        return BACKUP_VENDOR_PRICE
+    if risk_id not in RISKS:
+        raise ValueError(f"No risk called {risk_id}.")
+    return RISKS[risk_id]["price"]
+
+def risk_price(state, wedding, risk_id):
+    """Base price until RISK_RAMP_START_WEEKS before the wedding, then RISK_RAMP_PER_WEEK of the
+    base more each week, reaching 2x in the wedding week and never more. Weeks are counted to the
+    original date when RISK_RAMP_FROM_ORIGINAL_DATE is on, so postponing never lowers a price."""
+    date = wedding.planned_week if RISK_RAMP_FROM_ORIGINAL_DATE else wedding.wedding_week
+    weeks_in = min(RISK_RAMP_START_WEEKS, max(0, RISK_RAMP_START_WEEKS - (date - state.week)))
+    return round(risk_base_price(risk_id) * (1 + RISK_RAMP_PER_WEEK * weeks_in))
+
+def risk_purchases(wedding):
+    """Everything this wedding can buy: its risks plus the backup vendor list."""
+    return risks_offered(wedding) + [BACKUP_VENDORS]
+
+def buy_risk(state, wedding_id, risk_id):
+    """Buy cover for a day-of risk (or the backup vendor list) at this week's price. No refunds.
+    Returns the price paid."""
+    wedding = find_wedding(state, wedding_id)
+    if wedding.status != "planned":
+        raise ValueError(f"Wedding {wedding_id} is already over.")
+    if risk_id not in risk_purchases(wedding):
+        if risk_id in RISKS:
+            raise ValueError(f"Wedding {wedding_id} is indoors, so it can't get {RISKS[risk_id]['name'].lower()}.")
+        raise ValueError(f"No risk called {risk_id}.")
+    if risk_id in wedding.risks_bought:
+        raise ValueError(f"Wedding {wedding_id} already has that.")
+    price = risk_price(state, wedding, risk_id)
+    wedding.risks_bought.append(risk_id)
+    wedding.spent += price
+    return price
+
+# --- Decor and music tiers ----------------------------------------------------------------
+
+def tier_price(task, tier):
+    return TIER_PRICES[task.id][tier]
+
+def set_tier(state, key, tier):
+    """Pick Budget, Standard or Premium for decor or music. Before the task finishes it can be
+    changed freely and nothing is charged. If the task finished with no tier, this answers the
+    waiting prompt: the price is charged at once, and any wedding check held for it runs.
+    Returns log lines."""
+    wedding, task = find_task(state, key)
+    if task is None:
+        raise ValueError(f"No task called {key}.")
+    if not task.has_tiers:
+        raise ValueError("Only decor and music have tiers.")
+    if tier not in TIER_PRICES[task.id]:
+        raise ValueError(f"Pick one of {', '.join(TIER_PRICES[task.id])}.")
+    if key in state.pending_tiers:
+        task.tier = tier
+        charge_tier(wedding, task)
+        state.pending_tiers.remove(key)
+        return [f"{key} booked {tier} for ${task.price:,.0f}."] + run_held_checks(state)
+    if task.done_week is not None or task.closed:
+        raise ValueError(f"{key} is already over, so its tier is fixed.")
+    task.tier = tier
+    return []
+
+def charge_tier(wedding, task):
+    task.price = tier_price(task, task.tier)
+    wedding.spent += task.price
+
+# --- Held wedding checks ----------------------------------------------------------------
+
+def waiting_picks(state, wedding):
+    """Option or tier picks this wedding still owes."""
+    prefix = f"{wedding.id}:"
+    return [k for k in state.pending_choices + state.pending_tiers if k.startswith(prefix)]
+
+def run_held_checks(state):
+    """Run the check for every held wedding whose picks are all made. Returns log lines.
+    A wedding falling in the week a pick is owed waits, so its day is played with the pick."""
+    events = []
+    for wedding_id in list(state.held_checks):
+        wedding = find_wedding(state, wedding_id)
+        if not waiting_picks(state, wedding):
+            state.held_checks.remove(wedding_id)
+            events.extend(check_wedding(state, wedding))
+    return events
 
 def set_keep_searching(state, key, on):
     """Venue and catering only. While on, the search stays open after its effort is met and
@@ -377,6 +504,8 @@ def advance_week(state, rng=None):
         raise ValueError(f"Decide whether to postpone wedding {', '.join(state.pending_weddings)} first.")
     if state.pending_fixes:
         raise ValueError(f"Answer the fix prompt for wedding {', '.join(state.pending_fixes)} first.")
+    if state.pending_tiers:
+        raise ValueError(f"Pick a tier for {', '.join(state.pending_tiers)} first.")
     events = []
     ready = {task_key(t) for w in state.weddings for t in w.tasks if is_ready(t, w)}
     for staff_name, queue in state.queues.items():
@@ -421,6 +550,13 @@ def advance_week(state, rng=None):
                     if task.extra_search:
                         msg += f" after {task.extra_search:g} extra search hours"
                     msg += f". Options: {format_options(task)}"
+                if task.has_tiers:
+                    if task.tier:
+                        charge_tier(wedding, task)
+                        msg += f" ({task.tier}, ${task.price:,.0f})"
+                    else:
+                        state.pending_tiers.append(key)
+                        msg += ". No tier picked yet: pick Budget, Standard or Premium"
                 events.append(msg)
     for staff_name in sorted(state.training):
         staff = state.staff[staff_name]
@@ -432,7 +568,11 @@ def advance_week(state, rng=None):
                       f"${staff.hourly_rate:g}/h ({staff.trainings}/{MAX_TRAININGS} trainings)")
     for wedding in state.weddings:
         if wedding.status == "planned" and wedding.wedding_week == state.week:
-            events.extend(check_wedding(state, wedding))
+            if waiting_picks(state, wedding):
+                state.held_checks.append(wedding.id)
+                events.append(f"Wedding {wedding.id} is this week: it goes ahead once you make your picks.")
+            else:
+                events.extend(check_wedding(state, wedding))
     state.overtime.clear()
     state.training.clear()
     state.week += 1

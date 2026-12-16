@@ -96,13 +96,46 @@ FIX_COST_SHARE = 0.5            # fix cost as a share of the task's vendor cost
 FIX_SUCCESS_FINISHED = 0.8      # chance a fix works if the task was finished (late or not)
 FIX_SUCCESS_UNFINISHED = 0.4    # chance a fix works if the task was never finished
 
+# --- Risk purchases (sheet section 5) ----------------------------------------------
+# Day-of risks roll once each when the day starts, from their own generator. A bought cover
+# stops the risk: if it would have hit, the log says the cover paid off. An uncovered hit
+# uses the same fix prompt as a task problem and counts the same in happiness.
+# id: name, cover bought, odds, hour, fix cost, fix success, base price, outdoor only, text
+RISKS = {
+    "rain": dict(name="Rain", cover="Tent", odds=0.40, hour=15, fix_cost=3_000,
+                 fix_chance=0.70, price=800, outdoor_only=True,
+                 text="Rain starts as the ceremony begins.",
+                 covered_text="Rain at {hour}:00. The tent kept everyone dry."),
+    "dj": dict(name="DJ cancels", cover="Backup DJ", odds=0.10, hour=20, fix_cost=1_500,
+               fix_chance=0.50, price=300, outdoor_only=False,
+               text="The DJ cancelled an hour before dancing.",
+               covered_text="The DJ cancelled at {hour}:00. The backup DJ stepped in."),
+    "officiant": dict(name="Officiant runs late", cover="Backup officiant", odds=0.10, hour=15,
+                      fix_cost=500, fix_chance=0.60, price=150, outdoor_only=False,
+                      text="The officiant is stuck in traffic.",
+                      covered_text="The officiant ran late at {hour}:00. The backup officiant took over."),
+    # Power cut (8%, 18:00, fix $2,000 at 60%, generator $400) is on the sheet but left out for now.
+}
+BACKUP_VENDORS = "vendors"      # id of the backup vendor list purchase
+BACKUP_VENDOR_PRICE = 400       # base price of the backup vendor list
+BACKUP_VENDOR_FIX_MULT = 0.5    # task-problem fix costs are multiplied by this once bought (not risk fixes)
+RISK_RAMP_START_WEEKS = 4       # cover costs its base price until this many weeks before the wedding
+RISK_RAMP_PER_WEEK = 0.25       # then rises this share of the base price per week (2x in the wedding week)
+RISK_RAMP_FROM_ORIGINAL_DATE = True   # True: count weeks to the original date, so postponing never lowers prices
+
+# --- Decor and music tiers (sheet section 4) ----------------------------------------
+# Pick a tier any time before the task finishes. Its price is charged when the task finishes,
+# and it is the task's vendor cost for fix costs. With no tier picked, the game stops and asks.
+DECOR_TIERS = {"Budget": 1_000, "Standard": 2_500, "Premium": 5_000}         # decor and florals, flat
+ENTERTAINMENT_TIERS = {"Budget": 800, "Standard": 1_800, "Premium": 3_500}   # music and entertainment, flat
+TIER_PRICES = {"T7": DECOR_TIERS, "T8": ENTERTAINMENT_TIERS}                 # task id -> its tier prices
+
 # --- Client happiness (sheet section 6) -------------------------------------------
 REQUIRED_ON_TIME_POINTS = 4     # on-time points for a required task (4 x 4 = 16)
 OPTIONAL_ON_TIME_POINTS = 3     # on-time points for an optional task (8 x 3 = 24)
 LATE_POINTS_SHARE = 0.5         # a late task earns this share of its points; never finished earns 0
 QUALITY_POINTS_PER_STAR = 3     # per venue star and per catering star (30 at 5 + 5 stars)
-LOOK_TASKS = ("T7", "T8")       # decor and music: look-and-feel points
-LOOK_POINTS_IF_DONE = 3         # placeholder (Standard tier) per look task finished, until tiers exist
+LOOK_POINTS = {"Budget": 0, "Standard": 3, "Premium": 5}   # per tier task (decor, music) finished
 DAY_POINTS_START = 20           # points for the day itself before problems
 UNFIXED_PROBLEM_PENALTY = 5     # day points lost per problem left unfixed
 FIXED_PROBLEM_PENALTY = 1       # day points lost per problem fixed
@@ -134,10 +167,10 @@ TASKS = [
 ]
 
 # --- Weddings ---------------------------------------------------------------------
-# id, wedding week, guests, fee
+# id, wedding week, guests, fee, outdoor (rain only hits outdoor weddings)
 WEDDINGS = [
-    ("A", 6, 80, 24_000),
-    ("B", 9, 150, 36_000),
+    ("A", 6, 80, 24_000, True),
+    ("B", 9, 150, 36_000, False),
 ]
 
 
@@ -151,16 +184,17 @@ def build_state(seed=1):
     staff = {name: Staff(name=name, hourly_rate=rate, skills={s: speed for s in SKILLS})
              for name, speed, rate in STAFF}
     weddings = []
-    for wedding_id, week, guests, fee in WEDDINGS:
+    for wedding_id, week, guests, fee, outdoor in WEDDINGS:
         rng = rng_for(seed, wedding_id, "effort")
         tasks = []
         for task_id, _name, skill, effort, needs, lead, required in TASKS:
             tasks.append(Task(id=task_id, wedding_id=wedding_id, skill=skill,
                               effort_range=effort, depends_on=list(needs),
                               effort_left=rng.randint(*effort), lead=lead, required=required,
-                              has_options=task_id in OPTION_TASKS))
+                              has_options=task_id in OPTION_TASKS,
+                              has_tiers=task_id in TIER_PRICES))
         weddings.append(Wedding(id=wedding_id, fee=fee, wedding_week=week, tasks=tasks,
-                                guests=guests))
+                                guests=guests, outdoor=outdoor))
     return GameState(weddings=weddings, staff=staff, week=1, seed=seed,
                      queues={name: [] for name in staff})
 

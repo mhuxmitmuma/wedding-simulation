@@ -16,8 +16,9 @@ class Option:
 
 @dataclass
 class Problem:
-    """Something that went wrong on the wedding day, waiting on or past its fix prompt."""
-    task_id: str
+    """Something that went wrong on the wedding day, waiting on or past its fix prompt.
+    A task problem has a task_id; a day-of risk has a risk_id and task_id None."""
+    task_id: str | None
     segment: int                 # index into SEGMENTS
     hour: int
     fix_cost: float
@@ -25,12 +26,14 @@ class Problem:
     unfinished: bool             # the task was never finished
     paid: bool | None = None     # None until the player answers the fix prompt
     fixed: bool = False
+    risk_id: str | None = None
 
 
 @dataclass
 class Day:
     """A wedding day in progress. Problems are rolled when the day starts and played in order."""
     problems: list[Problem]
+    covered: list[Problem] = field(default_factory=list)   # risks that hit but were covered
     segment: int = 0             # next segment to play
     announced: bool = False      # this segment's hour is already in the log
     pending: Problem | None = None
@@ -56,6 +59,8 @@ class Task:
     has_options: bool = False    # venue and catering searches: end in a two-option choice
     required: bool = False       # if unfinished at the wedding, the wedding fails
     closed: bool = False         # never finished: closed when its wedding was held or failed
+    has_tiers: bool = False      # decor and music: priced by a Budget/Standard/Premium tier
+    tier: str | None = None      # decor and music: the tier picked (charged when the task finishes)
 
 @dataclass
 class Wedding:
@@ -69,6 +74,8 @@ class Wedding:
     status: str = "planned"           # planned, held or failed
     postponements: int = 0
     day: Day | None = None            # set once the wedding goes ahead
+    outdoor: bool = False             # rain only hits outdoor weddings
+    risks_bought: list[str] = field(default_factory=list)   # risk ids covered, plus "vendors"
 
     def __post_init__(self):
         if self.planned_week is None:
@@ -87,3 +94,5 @@ class GameState:
     pending_choices: list[str] = field(default_factory=list)  # task keys waiting for the player to pick an option
     pending_weddings: list[str] = field(default_factory=list) # wedding ids waiting on postpone or go ahead
     pending_fixes: list[str] = field(default_factory=list)    # wedding ids whose day waits on a fix prompt
+    pending_tiers: list[str] = field(default_factory=list)    # task keys finished with no tier picked
+    held_checks: list[str] = field(default_factory=list)      # wedding ids whose check waits on a pick

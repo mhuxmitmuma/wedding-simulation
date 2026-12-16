@@ -6,10 +6,12 @@ from sim.engine import (advance_week, is_ready, find_task, queue_task, unqueue_t
                         set_overtime, start_training, cancel_training, set_keep_searching,
                         choose_option, format_options, SEARCH_CAP_HOURS, profit, due_week,
                         decide_wedding, find_wedding, unfinished, postpone_cost, can_postpone,
-                        answer_fix, happiness, happiness_max)
+                        answer_fix, happiness, happiness_max, buy_risk, risk_price,
+                        risk_purchases, set_tier, run_held_checks)
 from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, MAX_TRAININGS,
                            OVERTIME_MAX_HOURS, OVERTIME_PAY_MULT, TRAINING_SPEED_GAIN,
-                           TRAINING_RATE_RAISE, MAX_POSTPONEMENTS, POSTPONE_HAPPINESS)
+                           TRAINING_RATE_RAISE, MAX_POSTPONEMENTS, POSTPONE_HAPPINESS,
+                           RISKS, BACKUP_VENDORS, TIER_PRICES, LOOK_POINTS)
 
 
 def print_status(state):
@@ -44,7 +46,9 @@ def print_status(state):
             else:
                 status = f"waiting on {', '.join(task.depends_on)}"
             extra = ""
-            if task.stars:
+            if task.has_tiers:
+                extra = f"  {task.tier or 'no tier'}" + (f", ${task.price:,.0f}" if task.price else "")
+            elif task.stars:
                 extra = f"  {task.stars} stars, ${task.price:,.0f}"
             elif task.has_options and task.done_week is None and (
                     task.keep_searching or task.extra_search):
@@ -53,6 +57,15 @@ def print_status(state):
             name = TASK_NAMES[task.id] + (" *" if task.required else "")
             print(f"  {wedding.id}:{task.id:<4}{name:<27} due wk {due:<3}"
                   f"{status:<24} {who:<4}{extra}")
+        if wedding.status == "planned":
+            covers = []
+            for rid in risk_purchases(wedding):
+                label = "backup vendor list" if rid == BACKUP_VENDORS else RISKS[rid]["cover"].lower()
+                if rid in wedding.risks_bought:
+                    covers.append(f"{rid} ({label}) bought")
+                else:
+                    covers.append(f"{rid} ({label}) ${risk_price(state, wedding, rid):,.0f}")
+            print(f"  Cover: {'; '.join(covers)}")
     for name, staff in state.staff.items():
         speed = max(staff.skills.values())
         queue = " > ".join(state.queues.get(name, [])) or "(empty)"
@@ -76,6 +89,9 @@ HELP = f"""Commands:
   overtime <staff> on|off up to {OVERTIME_MAX_HOURS} hours this week, extra hours at {OVERTIME_PAY_MULT:g}x pay (resets weekly)
   train <staff>           send someone to training this week: no work, +{TRAINING_SPEED_GAIN:g} speed, +${TRAINING_RATE_RAISE:g}/h
   untrain <staff>         cancel this week's training
+  buy <wedding> <risk>    buy cover, e.g. buy A rain (rain, dj, officiant, vendors); prices rise
+                          from 4 weeks before the wedding
+  tier <task> <tier>      decor (T7) or music (T8): Budget, Standard or Premium, e.g. tier A:T7 Premium
   next                    play the week
   quit                    stop"""
 
@@ -91,8 +107,12 @@ def handle(state, line):
     if cmd == "next":
         for event in advance_week(state) or ["Nothing finished this week."]:
             print(" *", event)
-        while state.pending_choices or state.pending_weddings or state.pending_fixes:
+        while (state.pending_choices or state.pending_tiers or state.pending_weddings
+               or state.pending_fixes):
             ask_choices(state)
+            ask_tiers(state)
+            for line in run_held_checks(state):
+                print(" *", line)
             ask_weddings(state)
             ask_fixes(state)
         show_new_cards(state)
@@ -124,6 +144,19 @@ def handle(state, line):
         except ValueError as err:
             print(err)
         return True
+    if cmd == "buy" and len(parts) == 3:
+        try:
+            paid = buy_risk(state, parts[1].upper(), parts[2].lower())
+            print(f"Bought for ${paid:,.0f}.")
+        except ValueError as err:
+            print(err)
+        return True
+    if cmd == "tier" and len(parts) == 3:
+        try:
+            set_tier(state, parts[1].upper(), parts[2].capitalize())
+        except ValueError as err:
+            print(err)
+        return True
     if cmd == "search" and len(parts) == 3 and parts[2].lower() in ("on", "off"):
         try:
             set_keep_searching(state, parts[1].upper(), parts[2].lower() == "on")
@@ -147,6 +180,24 @@ def ask_choices(state, ask=input):
             option = choose_option(state, key, int(answer) - 1)
             print(f"Booked {option.stars} stars for ${option.price:,.0f}.")
             break
+
+
+def ask_tiers(state, ask=input):
+    """Make the player pick a tier for decor or music that finished without one."""
+    for key in list(state.pending_tiers):
+        wedding, task = find_task(state, key)
+        prices = TIER_PRICES[task.id]
+        names = list(prices)
+        print(f"\n{key} {TASK_NAMES[task.id]} for wedding {wedding.id} finished with no tier.")
+        for i, tier in enumerate(names, 1):
+            print(f"  {i}) {tier} ${prices[tier]:,.0f}, {LOOK_POINTS[tier]} happiness")
+        while True:
+            answer = ask(f"Pick 1-{len(names)}: ").strip()
+            if answer in [str(i) for i in range(1, len(names) + 1)]:
+                for line in set_tier(state, key, names[int(answer) - 1]):
+                    print(" *", line)
+                break
+            print(f"Type a number from 1 to {len(names)}.")
 
 
 def ask_weddings(state, ask=input):
@@ -208,7 +259,7 @@ def print_card(wedding):
     most = happiness_max(wedding)
     print(f"    On time        {score['on_time']:g} / {most['on_time']:g}")
     print(f"    Quality        {score['quality']:g} / {most['quality']:g}")
-    print(f"    Look and feel  {score['look']:g} / {most['look']:g} (placeholder until decor and music tiers)")
+    print(f"    Look and feel  {score['look']:g} / {most['look']:g} ")
     print(f"    The day        {score['day']:g} / {most['day']:g}")
     if score["postponed"]:
         print(f"    Postponed      {score['postponed']:g}")
