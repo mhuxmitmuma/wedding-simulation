@@ -2,6 +2,7 @@ from sim.models import Option, Problem, Day
 from sim.scenarios import (
     rng_for, UNSKILLED_SPEED,
     BASE_HOURS, OVERTIME_MAX_HOURS, OVERTIME_PAY_MULT,
+    RUSH_TIME_CUT, RUSH_PAY_MULT, RUSHES_PER_TASK,
     TRAINING_SPEED_GAIN, TRAINING_RATE_RAISE, MAX_TRAININGS,
     SEARCH_BONUS_PER_HOUR, SEARCH_BONUS_MAX, OPTION_BASE_STARS, OPTION_STAR_SWING,
     OPTION_STAR_GAP, NICE_STAR_RANGE, CHEAP_STAR_RANGE, PRICE_SWING, RUSH_PER_WEEK_LATE, RUSH_MAX,
@@ -104,6 +105,40 @@ def cancel_training(state, staff_name):
     if staff_name not in state.training:
         raise ValueError(f"{staff_name} isn't in training this week.")
     state.training.discard(staff_name)
+
+def rush_quote(state, task):
+    """What rushing this task would do now: (work hours cut, cost), or raise ValueError saying
+    why it can't be rushed. Work hours are the task's hours left, as the task row shows them;
+    the cost is for the assigned person's time those hours would have taken (work / speed)."""
+    key = task_key(task)
+    if task.done_week is not None:
+        raise ValueError(f"{key} is already done.")
+    if task.closed:
+        raise ValueError(f"{key} was closed when its wedding passed.")
+    if not task.assigned:
+        raise ValueError(f"Queue {key} to someone first: rushing is paid at their rate.")
+    if task.rushes >= RUSHES_PER_TASK:
+        raise ValueError(f"{key} has already been rushed.")
+    if task.effort_left <= 1e-9:
+        raise ValueError(f"{key} has no work left to rush.")
+    staff = state.staff[task.assigned[0]]
+    speed = staff.skills.get(task.skill, UNSKILLED_SPEED)
+    work_cut = task.effort_left * RUSH_TIME_CUT
+    return round(work_cut, 2), round(work_cut / speed * staff.hourly_rate * RUSH_PAY_MULT)
+
+def rush_task(state, key):
+    """Rush a queued task: cut RUSH_TIME_CUT of the hours it still needs, paying for the hours
+    saved at RUSH_PAY_MULT times the assigned person's rate, charged at once. No refunds.
+    Returns (work hours cut, cost)."""
+    wedding, task = find_task(state, key)
+    if task is None:
+        raise ValueError(f"No task called {key}.")
+    work_cut, cost = rush_quote(state, task)
+    task.effort_left = round(task.effort_left * (1 - RUSH_TIME_CUT), 6)
+    task.rushes += 1
+    task.rush_spent += cost
+    wedding.spent += cost
+    return work_cut, cost
 
 def profit(wedding):
     """Fee earned minus everything spent so far: (dollars, share of the fee).
