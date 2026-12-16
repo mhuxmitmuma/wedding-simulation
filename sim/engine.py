@@ -5,7 +5,7 @@ from sim.scenarios import (
     RUSH_TIME_CUT, RUSH_PAY_MULT, RUSHES_PER_TASK,
     TRAINING_SPEED_GAIN, TRAINING_RATE_RAISE, MAX_TRAININGS,
     SEARCH_BONUS_PER_HOUR, SEARCH_BONUS_MAX, OPTION_BASE_STARS, OPTION_STAR_SWING,
-    OPTION_STAR_GAP, NICE_STAR_RANGE, CHEAP_STAR_RANGE, PRICE_SWING, RUSH_PER_WEEK_LATE, RUSH_MAX,
+    OPTION_STAR_GAP, NICE_STAR_RANGE, CHEAP_STAR_RANGE, PRICE_SWING, LATE_SEARCH_MARKUP_PER_WEEK, LATE_SEARCH_MARKUP_MAX,
     PRICE_PER_GUEST, SEASON_WEEKS,
     POSTPONE_FEE_SHARE, MAX_POSTPONEMENTS, FAILED_FEE_SHARE, POSTPONE_HAPPINESS,
     SEGMENTS, PROBLEM_TEXT, PROBLEM_CHANCE_UNFINISHED, PROBLEM_CHANCE_LATE_1_WEEK,
@@ -145,11 +145,13 @@ def rush_task(state, key):
     wedding.spent += cost
     return work_cut, cost
 
+def fee_earned(wedding):
+    """The fee the couple pays. A failed wedding pays only FAILED_FEE_SHARE of it (none, by default)."""
+    return wedding.fee * (FAILED_FEE_SHARE if wedding.status == "failed" else 1)
+
 def profit(wedding):
-    """Fee earned minus everything spent so far: (dollars, share of the fee).
-    A failed wedding earns only FAILED_FEE_SHARE of its fee (none, by default)."""
-    earned = wedding.fee * (FAILED_FEE_SHARE if wedding.status == "failed" else 1)
-    amount = earned - wedding.spent
+    """Fee earned minus everything spent so far: (dollars, share of the fee)."""
+    amount = fee_earned(wedding) - wedding.spent
     return amount, amount / wedding.fee
 
 def find_wedding(state, wedding_id):
@@ -579,20 +581,20 @@ def set_keep_searching(state, key, on):
 def search_bonus(extra_search):
     return min(SEARCH_BONUS_MAX, SEARCH_BONUS_PER_HOUR * extra_search)
 
-def rush_markup(task, wedding):
+def late_search_markup(task, wedding):
     """1.0 on time; +10% for each week the search finished late, up to +30%."""
     weeks_late = max(0, task.done_week - due_week(task, wedding))
-    return 1 + min(RUSH_MAX, RUSH_PER_WEEK_LATE * weeks_late)
+    return 1 + min(LATE_SEARCH_MARKUP_MAX, LATE_SEARCH_MARKUP_PER_WEEK * weeks_late)
 
 def roll_options(task, wedding, rng):
     """Two offers, cheaper first. Extra search hours lift the nicer one's stars."""
     nice = clamp(round_half_up(OPTION_BASE_STARS + search_bonus(task.extra_search)
                                + rng.uniform(-OPTION_STAR_SWING, OPTION_STAR_SWING)), *NICE_STAR_RANGE)
     cheap = clamp(nice - rng.randint(*OPTION_STAR_GAP), *CHEAP_STAR_RANGE)
-    rush = rush_markup(task, wedding)
+    markup = late_search_markup(task, wedding)
     def price(stars):
         base = PRICE_PER_GUEST[task.skill][stars] * wedding.guests
-        return round(base * rng.uniform(1 - PRICE_SWING, 1 + PRICE_SWING) * rush)
+        return round(base * rng.uniform(1 - PRICE_SWING, 1 + PRICE_SWING) * markup)
     return [Option(cheap, price(cheap)), Option(nice, price(nice))]
 
 def choose_option(state, key, index):
@@ -811,23 +813,9 @@ def forecast(state):
     return out
 
 
-def weeks_left_estimate(state, task):
-    """Whole weeks the task still needs, at the assigned person's speed (or the default)."""
-    if task.done_week is not None:
-        return 0
-    if task.assigned:
-        speed = state.staff[task.assigned[0]].skills.get(task.skill, UNSKILLED_SPEED)
-    else:
-        speed = GANTT_ESTIMATE_SPEED
-    hours = task.effort_left
-    if task.keep_searching:
-        hours += SEARCH_CAP_HOURS - task.extra_search
-    return max(1, math.ceil(hours / (GANTT_ESTIMATE_HOURS * speed) - 1e-9))
-
-
 def weeks_of_work(state, task):
     """Weeks of work the task still needs, as a fraction, at the assigned person's speed
-    (or the default)."""
+    (or the default). Never 0, so an open task always takes some time."""
     if task.assigned:
         speed = state.staff[task.assigned[0]].skills.get(task.skill, UNSKILLED_SPEED)
     else:
@@ -882,7 +870,7 @@ def critical_path(state, wedding):
     for tid in open_ids:
         finish_week = math.ceil(early_finish(tid) - 1e-9)
         slack = math.floor(late_finish(tid) - early_finish(tid) + 1e-9)
-        out[tid] = dict(weeks_left=weeks_left_estimate(state, tasks[tid]),
+        out[tid] = dict(weeks_left=max(1, math.ceil(dur[tid] - 1e-9)),
                         early_finish=finish_week, slack=slack,
                         critical=slack <= GANTT_CRITICAL_SLACK_WEEKS)
     return out

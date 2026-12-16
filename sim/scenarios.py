@@ -53,8 +53,8 @@ OPTION_STAR_GAP = (1, 2)        # the cheaper option is this many stars below (r
 NICE_STAR_RANGE = (2, 5)        # lowest and highest stars for the nicer option
 CHEAP_STAR_RANGE = (1, 4)       # lowest and highest stars for the cheaper option
 PRICE_SWING = 0.1               # prices vary up to this much either way (0.1 = +/-10%)
-RUSH_PER_WEEK_LATE = 0.10       # price markup per week the search finishes late
-RUSH_MAX = 0.30                 # cap on that markup
+LATE_SEARCH_MARKUP_PER_WEEK = 0.10   # option price markup per week a venue or catering search finishes late
+LATE_SEARCH_MARKUP_MAX = 0.30       # cap on that markup (not the Rush button: see RUSH_* above)
 PRICE_PER_GUEST = {             # $ per guest, by stars 1 to 5, keyed by the task's skill
     "venue":    {1: 35, 2: 45, 3: 65, 4: 90, 5: 125},
     "catering": {1: 30, 2: 40, 3: 55, 4: 75, 5: 100},

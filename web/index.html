@@ -66,11 +66,11 @@
         </header>
         <div class="scroll">
           <table class="stack">
-            <thead><tr><th>Task</th><th>Skill</th><th>Hours left</th><th>Due</th><th>Assigned</th><th>Status</th></tr></thead>
+            <thead><tr><th>Task</th><th>Skill</th><th><span class="hint" tabindex="0" title="Hours of work left at speed 1. Someone at speed 1.5 gets through 1.5 of these in each hour they work.">Hours left</span></th><th>Due</th><th>Assigned</th><th>Status</th></tr></thead>
             <tbody id="tasks"></tbody>
           </table>
         </div>
-        <p class="muted" style="font-size:13px;margin-top:10px"><span class="req"><svg class="i"><use href="#i-star"/></svg>Required</span> the wedding fails if this isn't finished by the wedding week.</p>
+        <p class="muted" style="font-size:13px;margin-top:10px"><span class="req"><svg class="i"><use href="#i-star"/></svg>Required:</span> the wedding fails if this isn't finished by the wedding week.</p>
       </section>
 
       <aside class="panel" aria-labelledby="staff-h">
@@ -93,7 +93,7 @@
       </header>
       <ul class="glegend" id="gantt-legend" aria-label="Key"></ul>
       <div class="scroll"><div class="gantt" id="gantt"></div></div>
-      <p class="muted" style="font-size:13px;margin-top:10px">Hover or tab to a row for details. Forecast assumes everyone's queue plays out as it is now, with 40-hour weeks after this one.</p>
+      <p class="muted" style="font-size:13px;margin-top:10px">Hover or tab to a row for details. Forecast assumes everyone's queue plays out as it is now, with <span id="gantt-hours">40</span>-hour weeks after this one.</p>
     </section>
   </main>
 </section>

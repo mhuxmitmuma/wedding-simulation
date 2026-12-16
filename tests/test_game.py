@@ -252,3 +252,27 @@ def test_risk_problems_and_covers_have_readable_text():
         apply(state, {"type": "buy_risk", "wedding": "A", "risk": rid})
     queue_everything(state)
     json.dumps(view(state))
+
+
+def test_season_totals_count_only_fees_earned():
+    """A failed wedding pays no fee, so the season's earned fees and profit share leave it out."""
+    state = new_game()
+    for _ in range(6):                 # nobody works: wedding A fails in week 6
+        result = apply(state, {"type": "end_week"})
+    t = result["view"]["totals"]
+    a = next(w for w in result["view"]["weddings"] if w["id"] == "A")
+    assert a["status"] == "failed" and a["fee_earned"] == 0
+    assert t["fees"] == sum(w.fee for w in state.weddings)
+    assert t["fees_earned"] == sum(w["fee_earned"] for w in result["view"]["weddings"])
+    assert t["fees_earned"] == t["fees"] - a["fee"]
+    assert t["profit_share"] == pytest.approx(t["profit"] / t["fees_earned"])
+
+
+def test_view_quotes_the_tuning_numbers_its_labels_use():
+    from sim import scenarios
+    rules = view(new_game())["rules"]
+    assert rules["rush_time_cut"] == scenarios.RUSH_TIME_CUT
+    assert rules["rush_pay_mult"] == scenarios.RUSH_PAY_MULT
+    assert rules["tasks_per_wedding"] == len(scenarios.TASKS)
+    assert rules["late_points_share"] == scenarios.LATE_POINTS_SHARE
+    assert rules["base_hours"] == scenarios.BASE_HOURS

@@ -5,8 +5,8 @@ import pytest
 
 from sim.models import Staff, Task, Wedding, GameState
 from sim.engine import (advance_week, profit, queue_task, roll_options, choose_option, set_keep_searching,
-                        rush_markup)
-from sim.scenarios import PRICE_PER_GUEST, RUSH_PER_WEEK_LATE, RUSH_MAX
+                        late_search_markup)
+from sim.scenarios import PRICE_PER_GUEST, LATE_SEARCH_MARKUP_PER_WEEK, LATE_SEARCH_MARKUP_MAX
 from sim.scenarios import build_state, TASKS
 
 
@@ -308,13 +308,13 @@ def test_late_search_costs_more_but_keeps_stars():
     late = roll_options(task, wedding, FixedRng(0))
 
     assert [o.stars for o in late] == [o.stars for o in on_time]
-    assert late[1].price == round(on_time[1].price * (1 + RUSH_PER_WEEK_LATE))
+    assert late[1].price == round(on_time[1].price * (1 + LATE_SEARCH_MARKUP_PER_WEEK))
 
 
-def test_rush_markup_is_capped():
+def test_late_search_markup_is_capped():
     state, task, wedding = search_state()
     task.done_week = 20                  # 14 weeks late
-    assert rush_markup(task, wedding) == pytest.approx(1 + RUSH_MAX)
+    assert late_search_markup(task, wedding) == pytest.approx(1 + LATE_SEARCH_MARKUP_MAX)
 
 
 def test_same_seed_gives_same_options():
