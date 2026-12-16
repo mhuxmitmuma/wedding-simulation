@@ -16,11 +16,12 @@ import copy
 from sim import engine
 from sim.engine import (due_week, find_task, happiness, happiness_max, is_late, is_ready,
                         profit, task_key, unfinished, postpone_cost, can_postpone,
-                        describe_problem, problem_title, risk_price, risk_purchases,
-                        SEARCH_CAP_HOURS)
+                        describe_problem, problem_title, cause_text, risk_price, risk_purchases,
+                        day_readiness, SEARCH_CAP_HOURS)
 from sim.scenarios import (build_state, SEASON_WEEKS, TASK_NAMES, MAX_TRAININGS,
                            MAX_POSTPONEMENTS, POSTPONE_HAPPINESS, SEGMENTS, AT_RISK_WEEKS,
-                           RISKS, BACKUP_VENDORS, TIER_PRICES, LOOK_POINTS)
+                           RISKS, BACKUP_VENDORS, TIER_PRICES, LOOK_POINTS,
+                           FIXED_PROBLEM_PENALTY, UNFIXED_PROBLEM_PENALTY, STAFF_HANDLED_PENALTY)
 
 
 def new_game(seed=1):
@@ -95,6 +96,9 @@ COMMANDS = {
                  lambda s, c: engine.cancel_training(s, _staff(s, c))),
     "search":   (("task", "on"), "Venue or catering: keep searching past the effort.",
                  lambda s, c: engine.set_keep_searching(s, _task(c), _on(c))),
+    "rush":     (("task",), "Rush a queued task: halve its hours left, paying double the assigned "
+                 "person's rate for the hours saved.",
+                 lambda s, c: engine.rush_task(s, _task(c))),
     "buy_risk": (("wedding", "risk"), "Buy cover: rain, dj, officiant or vendors (backup vendor list).",
                  _buy),
     "set_tier": (("task", "tier"), "Decor or music: Budget, Standard or Premium. Also answers a "
@@ -177,6 +181,14 @@ def diff_events(before, after, week):
                                      f"{key} {_task_name(task.id)}: {task.tier} for ${task.price:,.0f}.",
                                      wedding=wedding.id, task=key, tier=task.tier,
                                      price=task.price))
+            if task.rushes > old.rushes:
+                cost = task.rush_spent - old.rush_spent
+                cut = old.effort_left - task.effort_left
+                events.append(_event(week, "task_rushed",
+                                     f"{key} {_task_name(task.id)} rushed: {cut:g}h of work cut "
+                                     f"for ${cost:,.0f}.",
+                                     wedding=wedding.id, task=key, hours_cut=round(cut, 2),
+                                     cost=cost))
             if old.stars is None and task.stars is not None:
                 events.append(_event(week, "option_booked",
                                      f"Booked {task.stars} stars for ${task.price:,.0f}.",
@@ -225,52 +237,56 @@ def _wedding_events(week, old, wedding, before, after):
                              f"finished. Postpone or go ahead?", wedding=wid, missing=missing))
     if wedding.day is None:
         return events
+    day = wedding.day
     if old.day is None:
         skipped = [t.id for t in unfinished(wedding, required=False)]
         text = (f"Wedding {wid} went ahead without {', '.join(skipped)}." if skipped
                 else f"Wedding {wid} went ahead with every task done.")
-        events.append(_event(week, "day_started", text, wedding=wid))
-        start, announced, was_pending = 0, False, None
-        answered_before = set()
+        events.append(_event(week, "day_started", text, wedding=wid,
+                             problems=len(day.problems),
+                             decisions=sum(p.prompt for p in day.problems)))
+        for hit in day.covered:
+            events.append(_event(week, "risk_covered",
+                                 RISKS[hit.risk_id]["covered_text"].format(hour=hit.hour),
+                                 wedding=wid, risk=hit.risk_id))
+        for p in day.problems:
+            text = f"{p.hour}:00 {problem_title(p)}: {describe_problem(p)} {_cause_sentence(p)}"
+            if not p.prompt:
+                text += " Your staff handled it on site."
+            events.append(_event(week, "day_problem", text, wedding=wid, task=p.task_id,
+                                 risk=p.risk_id, cause_kind=p.kind, cause=p.cause, hour=p.hour,
+                                 decision=p.prompt))
+        answered_before, was_pending = set(), None
     else:
-        start, announced = old.day.segment, old.day.announced
-        was_pending = old.day.pending
         answered_before = {i for i, p in enumerate(old.day.problems) if p.paid is not None}
-    day = wedding.day
-    last = len(SEGMENTS) - 1 if day.done else day.segment
-    for seg in range(start, last + 1):
-        hour, name, _ = SEGMENTS[seg]
-        if not (seg == start and announced):
-            events.append(_event(week, "day_segment", f"{hour}:00 {name}",
-                                 wedding=wid, hour=hour, segment=name))
-            for hit in day.covered:
-                if hit.segment == seg:
-                    events.append(_event(week, "risk_covered",
-                                         RISKS[hit.risk_id]["covered_text"].format(hour=hit.hour),
-                                         wedding=wid, risk=hit.risk_id))
-        for i, p in enumerate(day.problems):
-            if p.segment != seg:
-                continue
-            if p.paid is not None and i not in answered_before:
-                if p.paid:
-                    text = f"Paid ${p.fix_cost:,.0f}: " + ("fixed." if p.fixed else "the fix didn't work.")
-                else:
-                    text = "Left unfixed."
-                events.append(_event(week, "fix_result", text, wedding=wid, task=p.task_id,
-                                     risk=p.risk_id,
-                                     paid=p.paid, fixed=p.fixed, cost=p.fix_cost if p.paid else 0))
-            if p is day.pending and (was_pending is None or old.day.problems.index(was_pending) != i):
-                events.append(_event(week, "problem",
-                                     f"Problem with {problem_title(p)}: "
-                                     f"{describe_problem(p)}", wedding=wid, task=p.task_id,
-                                     risk=p.risk_id,
-                                     fix_cost=p.fix_cost, fix_chance=p.fix_chance))
+        was_pending = old.day.problems.index(old.day.pending) if old.day.pending else None
+    for i, p in enumerate(day.problems):
+        if p.paid is not None and i not in answered_before:
+            if p.paid:
+                text = f"Paid ${p.fix_cost:,.0f}: " + ("fixed." if p.fixed else "the fix didn't work.")
+            else:
+                text = "Left unfixed."
+            events.append(_event(week, "fix_result", text, wedding=wid, task=p.task_id,
+                                 risk=p.risk_id,
+                                 paid=p.paid, fixed=p.fixed, cost=p.fix_cost if p.paid else 0))
+        if p is day.pending and was_pending != i:
+            events.append(_event(week, "problem",
+                                 f"Your call on {problem_title(p)} at {p.hour}:00: pay "
+                                 f"${p.fix_cost:,.0f} to fix it?", wedding=wid, task=p.task_id,
+                                 risk=p.risk_id,
+                                 fix_cost=p.fix_cost, fix_chance=p.fix_chance))
     if day.done and not (old.day and old.day.done):
         score = happiness(wedding)
         events.append(_event(week, "day_over",
                              f"Wedding {wid} is over. Happiness {score['total']:g} ({score['label']}).",
                              wedding=wid, happiness=score["total"], label=score["label"]))
     return events
+
+
+def _cause_sentence(p):
+    """'Because Decor and florals finished 2 weeks late.'"""
+    text = cause_text(p)
+    return text[0].upper() + text[1:] + "." if text else ""
 
 
 # --- View ------------------------------------------------------------------------------
@@ -308,7 +324,17 @@ def _task_view(state, task, wedding):
                  for i, o in enumerate(task.options, 1)],
         has_tiers=task.has_tiers, tier=task.tier,
         tiers=_tiers_view(task),
+        rushed=task.rushes > 0, rush_spent=task.rush_spent, rush=_rush_view(state, task),
     )
+
+
+def _rush_view(state, task):
+    """The Rush button: can it be pressed now, what it cuts and costs, or why not."""
+    try:
+        cut, cost = engine.rush_quote(state, task)
+    except ValueError as err:
+        return dict(available=False, reason=str(err), hours_cut=None, cost=None)
+    return dict(available=True, reason=None, hours_cut=cut, cost=cost)
 
 
 def _tiers_view(task):
@@ -324,26 +350,42 @@ def _happiness_view(wedding):
     return dict(score, max=happiness_max(wedding))
 
 
+def _problem_view(p, day):
+    if not p.prompt:
+        outcome = "staff"
+    elif p.paid is None:
+        outcome = "waiting" if p is day.pending else "next"
+    elif p.paid:
+        outcome = "fixed" if p.fixed else "fix_failed"
+    else:
+        outcome = "unfixed"
+    return dict(task=p.task_id, risk=p.risk_id, name=problem_title(p), text=describe_problem(p),
+                cause_kind=p.kind, cause=p.cause, because=_cause_sentence(p), hour=p.hour,
+                decision=p.prompt, outcome=outcome, now=p is day.pending,
+                fix_cost=p.fix_cost, fix_chance=p.fix_chance, paid=p.paid, fixed=p.fixed)
+
+
 def _day_view(state, wedding):
+    """The whole day at once: every segment with its problems (each naming its planning
+    cause and outcome) and covered risks, plus how many decisions are left."""
     day = wedding.day
     if day is None:
         return None
     segments = []
     for i, (hour, name, linked) in enumerate(SEGMENTS):
-        if day.done or i < day.segment:
-            when = "played"
-        elif i == day.segment:
-            when = "now"
-        else:
-            when = "upcoming"
-        problems = [dict(task=p.task_id, risk=p.risk_id, name=problem_title(p), text=describe_problem(p),
-                         fix_cost=p.fix_cost, fix_chance=p.fix_chance, paid=p.paid, fixed=p.fixed)
-                    for p in day.problems if p.segment == i and (p.paid is not None or p is day.pending)]
+        problems = [_problem_view(p, day) for p in day.problems if p.segment == i]
         covered = [dict(risk=h.risk_id, text=RISKS[h.risk_id]["covered_text"].format(hour=h.hour))
-                   for h in day.covered if h.segment == i and when != "upcoming"]
-        segments.append(dict(hour=hour, name=name, state=when, problems=problems, covered=covered))
+                   for h in day.covered if h.segment == i]
+        segments.append(dict(hour=hour, name=name, problems=problems, covered=covered,
+                             smooth=not problems))
+    decisions = [p for p in day.problems if p.prompt]
     spent = sum(p.fix_cost for p in day.problems if p.paid)
-    return dict(done=day.done, segments=segments, fix_spent=spent)
+    return dict(done=day.done, segments=segments, fix_spent=spent,
+                problems=len(day.problems), decisions=len(decisions),
+                decisions_left=sum(p.paid is None for p in decisions),
+                staff_handled=sum(not p.prompt for p in day.problems),
+                penalties=dict(fixed=FIXED_PROBLEM_PENALTY, unfixed=UNFIXED_PROBLEM_PENALTY,
+                               staff=STAFF_HANDLED_PENALTY))
 
 
 def _wedding_view(state, wedding):
@@ -370,6 +412,7 @@ def _wedding_view(state, wedding):
         tasks_total=len(wedding.tasks), booked=booked, tasks=tasks,
         happiness=_happiness_view(wedding), day=_day_view(state, wedding),
         outdoor=wedding.outdoor, risks=_risks_view(state, wedding),
+        readiness=day_readiness(state, wedding) if wedding.status == "planned" else [],
     )
 
 
@@ -416,9 +459,13 @@ def _pending_view(state):
     for wid in state.pending_fixes:
         wedding = engine.find_wedding(state, wid)
         p = wedding.day.pending
+        decisions = [q for q in wedding.day.problems if q.prompt]
         pending.append(dict(type="answer_fix", wedding=wid, task=p.task_id, risk=p.risk_id,
                             name=problem_title(p), text=describe_problem(p),
-                            hour=p.hour, fix_cost=p.fix_cost, fix_chance=p.fix_chance))
+                            cause_kind=p.kind, cause=p.cause, because=_cause_sentence(p),
+                            hour=p.hour, fix_cost=p.fix_cost, fix_chance=p.fix_chance,
+                            decision_number=decisions.index(p) + 1,
+                            decisions=len(decisions)))
     return pending
 
 
