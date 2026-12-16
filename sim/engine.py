@@ -19,7 +19,10 @@ from sim.scenarios import (
     RISK_RAMP_START_WEEKS, RISK_RAMP_PER_WEEK, RISK_RAMP_FROM_ORIGINAL_DATE, TIER_PRICES,
     DAY_POINTS_START, UNFIXED_PROBLEM_PENALTY, FIXED_PROBLEM_PENALTY,
     HAPPINESS_MIN, HAPPINESS_MAX, HAPPINESS_LABELS, TASK_NAMES,
+    GANTT_ESTIMATE_HOURS, GANTT_ESTIMATE_SPEED, GANTT_CRITICAL_SLACK_WEEKS,
 )
+import copy
+import math
 SEARCH_CAP_HOURS = SEARCH_BONUS_MAX / SEARCH_BONUS_PER_HOUR   # extra search stops here (40)
 
 def is_ready(task, wedding):
@@ -607,23 +610,10 @@ def choose_option(state, key, index):
 def format_options(task):
     return "  ".join(f"{i}) {o.stars} stars ${o.price:,.0f}" for i, o in enumerate(task.options, 1))
 
-def advance_week(state, rng=None):
-    """Play one week. Each person works their hours (40, or up to 50 on overtime) down
-    their queue, skipping tasks that weren't ready at the start of the week. Only hours
-    worked are paid, and hours past 40 cost 1.5x. Weddings falling this week are checked
-    after the work (check_wedding). People in training do no work, draw
-    no pay, and come back faster (and pricier). Overtime and training reset afterwards.
-    A venue or catering search set to keep searching stays open past its effort, banking
-    extra search hours (up to 40). When a search ends, its two options wait in
-    state.pending_choices, and the next week can't be played until they're picked."""
-    if state.pending_choices:
-        raise ValueError(f"Pick an option for {', '.join(state.pending_choices)} first.")
-    if state.pending_weddings:
-        raise ValueError(f"Decide whether to postpone wedding {', '.join(state.pending_weddings)} first.")
-    if state.pending_fixes:
-        raise ValueError(f"Answer the fix prompt for wedding {', '.join(state.pending_fixes)} first.")
-    if state.pending_tiers:
-        raise ValueError(f"Pick a tier for {', '.join(state.pending_tiers)} first.")
+def work_week(state):
+    """Each person works their hours (40, or up to 50 on overtime) down their queue,
+    skipping tasks that weren't ready at the start of the week. Logs the hours on each task
+    (task.work, for the Gantt chart). advance_week and the Gantt forecast both use this."""
     events = []
     ready = {task_key(t) for w in state.weddings for t in w.tasks if is_ready(t, w)}
     for staff_name, queue in state.queues.items():
@@ -653,6 +643,9 @@ def advance_week(state, rng=None):
             wedding.spent += (regular + (worked - regular) * OVERTIME_PAY_MULT) * staff.hourly_rate
             hours_used += worked
             hours_left -= worked
+            if worked > 1e-9:
+                log = task.work.setdefault(state.week, {})
+                log[staff_name] = round(log.get(staff_name, 0) + worked, 6)
             searching = task.keep_searching and task.extra_search < SEARCH_CAP_HOURS - 1e-9
             if task.effort_left <= 1e-9 and not searching:
                 task.effort_left = 0
@@ -676,6 +669,12 @@ def advance_week(state, rng=None):
                         state.pending_tiers.append(key)
                         msg += ". No tier picked yet: pick Budget, Standard or Premium"
                 events.append(msg)
+    return events
+
+
+def finish_training(state):
+    """Everyone in training this week comes back faster and pricier."""
+    events = []
     for staff_name in sorted(state.training):
         staff = state.staff[staff_name]
         for skill in staff.skills:
@@ -684,6 +683,28 @@ def advance_week(state, rng=None):
         staff.trainings += 1
         events.append(f"{staff_name} finished training: speed {max(staff.skills.values()):g}, "
                       f"${staff.hourly_rate:g}/h ({staff.trainings}/{MAX_TRAININGS} trainings)")
+    return events
+
+
+def advance_week(state, rng=None):
+    """Play one week. Each person works their hours (40, or up to 50 on overtime) down
+    their queue, skipping tasks that weren't ready at the start of the week. Only hours
+    worked are paid, and hours past 40 cost 1.5x. Weddings falling this week are checked
+    after the work (check_wedding). People in training do no work, draw
+    no pay, and come back faster (and pricier). Overtime and training reset afterwards.
+    A venue or catering search set to keep searching stays open past its effort, banking
+    extra search hours (up to 40). When a search ends, its two options wait in
+    state.pending_choices, and the next week can't be played until they're picked."""
+    if state.pending_choices:
+        raise ValueError(f"Pick an option for {', '.join(state.pending_choices)} first.")
+    if state.pending_weddings:
+        raise ValueError(f"Decide whether to postpone wedding {', '.join(state.pending_weddings)} first.")
+    if state.pending_fixes:
+        raise ValueError(f"Answer the fix prompt for wedding {', '.join(state.pending_fixes)} first.")
+    if state.pending_tiers:
+        raise ValueError(f"Pick a tier for {', '.join(state.pending_tiers)} first.")
+    events = work_week(state)
+    events += finish_training(state)
     for wedding in state.weddings:
         if wedding.status == "planned" and wedding.wedding_week == state.week:
             if waiting_picks(state, wedding):
@@ -695,3 +716,102 @@ def advance_week(state, rng=None):
     state.training.clear()
     state.week += 1
     return events
+
+
+# --- Gantt chart ------------------------------------------------------------------------
+
+def forecast(state):
+    """Where every queued task lands if the queues play out unchanged from this week on:
+    this week's overtime and training count, later weeks are plain 40-hour weeks, and a
+    wedding's unfinished tasks drop out after its wedding week. Runs on a copy, so the
+    game itself never changes. Returns task key -> dict(work={week: {staff: hours}},
+    finish=week or None)."""
+    sim = copy.deepcopy(state)
+    sim.pending_choices, sim.pending_tiers = [], []
+    start = state.week
+    for week in range(start, SEASON_WEEKS + 1):
+        if not any(sim.queues.values()):
+            break
+        sim.week = week
+        work_week(sim)
+        finish_training(sim)
+        sim.overtime.clear()
+        sim.training.clear()
+        for wedding in sim.weddings:
+            if wedding.status == "planned" and wedding.wedding_week == week:
+                for task in wedding.tasks:
+                    if task.done_week is None:
+                        task.closed = True
+                        for queue in sim.queues.values():
+                            if task_key(task) in queue:
+                                queue.remove(task_key(task))
+    out = {}
+    for wedding in sim.weddings:
+        for task in wedding.tasks:
+            out[task_key(task)] = dict(
+                work={w: h for w, h in task.work.items() if w >= start},
+                finish=task.done_week if task.done_week is not None and task.done_week >= start
+                else None)
+    return out
+
+
+def weeks_left_estimate(state, task):
+    """Whole weeks the task still needs, at the assigned person's speed (or the default)."""
+    if task.done_week is not None:
+        return 0
+    if task.assigned:
+        speed = state.staff[task.assigned[0]].skills.get(task.skill, UNSKILLED_SPEED)
+    else:
+        speed = GANTT_ESTIMATE_SPEED
+    hours = task.effort_left
+    if task.keep_searching:
+        hours += SEARCH_CAP_HOURS - task.extra_search
+    return max(1, math.ceil(hours / (GANTT_ESTIMATE_HOURS * speed) - 1e-9))
+
+
+def critical_path(state, wedding):
+    """Slack in weeks for each unfinished task of a planned wedding: from the earliest week it
+    can finish (dependencies first, a week at a time, starting this week) to the latest it
+    may finish (its due week, and early enough for the tasks waiting on it). Returns task id
+    -> dict(weeks_left, early_finish, slack, critical)."""
+    if wedding.status != "planned":
+        return {}
+    tasks = {t.id: t for t in wedding.tasks}
+    open_ids = [t.id for t in wedding.tasks if t.done_week is None and not t.closed]
+    dur = {tid: weeks_left_estimate(state, tasks[tid]) for tid in open_ids}
+    early = {}
+
+    def early_finish(tid):
+        task = tasks[tid]
+        if task.done_week is not None:
+            return task.done_week
+        if tid not in early:
+            start = max([state.week] + [early_finish(d) + 1 for d in task.depends_on])
+            early[tid] = start + dur[tid] - 1
+        return early[tid]
+
+    late = {}
+
+    def late_finish(tid):
+        if tid not in late:
+            limits = [due_week(tasks[tid], wedding)]
+            for other in open_ids:
+                if tid in tasks[other].depends_on:
+                    limits.append(late_finish(other) - dur[other])
+            late[tid] = min(limits)
+        return late[tid]
+
+    out = {}
+    for tid in open_ids:
+        slack = late_finish(tid) - early_finish(tid)
+        out[tid] = dict(weeks_left=dur[tid], early_finish=early_finish(tid), slack=slack,
+                        critical=slack <= GANTT_CRITICAL_SLACK_WEEKS)
+    return out
+
+
+def target_window(task, wedding):
+    """The planned window: from the week after its last dependency is due to its own due week."""
+    tasks = {t.id: t for t in wedding.tasks}
+    due = due_week(task, wedding)
+    start = max([1] + [due_week(tasks[d], wedding) + 1 for d in task.depends_on])
+    return min(start, due), due

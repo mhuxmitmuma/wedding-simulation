@@ -162,6 +162,15 @@ HAPPINESS_LABELS = [            # lowest score for each label, highest first
 # --- Screens (what the web page and terminal show) ----------------------------------
 AT_RISK_WEEKS = 1               # unfinished and due within this many weeks shows "At risk" (1 = due this week)
 
+# --- Gantt tab ---------------------------------------------------------------------
+# Critical path: each unfinished task's weeks left are estimated as hours left / (hours a
+# week x speed), rounded up. Speed is the assigned person's, or the default for an
+# unassigned task. Slack = weeks between the earliest it can finish and its due week
+# (after leaving room for the tasks that depend on it). Critical = slack at or below the cutoff.
+GANTT_ESTIMATE_HOURS = 40       # hours a week assumed for the estimate (BASE_HOURS by default)
+GANTT_ESTIMATE_SPEED = 1.0      # speed assumed for a task nobody is assigned to
+GANTT_CRITICAL_SLACK_WEEKS = 0  # a task with this many spare weeks or fewer is critical
+
 # --- Tasks -----------------------------------------------------------------------
 # id, name, skill, effort range, depends on, lead weeks, required
 # Effort ranges were raised 1.5x in the Dec 2026 rebalance so tasks stretch staff past one week.

@@ -33,6 +33,8 @@ let engine = null;
 let v = null;                 // the latest view from the engine
 const ui = {
   filter: "all",              // task table filter
+  tab: "week",                // dashboard tab: week or gantt
+  gfilter: "all",             // Gantt chart filter
   extras: null,               // wedding id whose Extras popup is open
   deferred: false,            // player chose "Decide later" on the pending popup
   cards: [],                  // wedding ids whose happiness card is still to show
@@ -63,7 +65,7 @@ function send(command, from) {
 function newGame() {
   const seed = Math.floor(Math.random() * 100000) + 1;
   v = engine.start(seed).view;
-  Object.assign(ui, { filter: "all", extras: null, deferred: false, cards: [], card: null });
+  Object.assign(ui, { filter: "all", gfilter: "all", extras: null, deferred: false, cards: [], card: null });
   render();
 }
 
@@ -114,6 +116,14 @@ function drawDashboard() {
   banner.hidden = !(v.pending.length && ui.deferred);
   banner.innerHTML = `${icon("note")}<span>${v.pending.length === 1 ? "One decision is" : v.pending.length + " decisions are"} waiting before the week can end.</span>
     <button class="small" data-act="answer">Answer now</button>`;
+
+  for (const tab of ["week", "gantt"]) {
+    const on = ui.tab === tab;
+    $("tab-" + tab).setAttribute("aria-selected", on);
+    $("tab-" + tab).tabIndex = on ? 0 : -1;
+    $("p-" + tab).hidden = !on;
+  }
+  if (ui.tab === "gantt") drawGantt();
 
   $("weddings").innerHTML = v.weddings.map(drawWeddingCard).join("");
   drawTasks();
@@ -246,6 +256,82 @@ function drawPerson(p) {
         <span style="flex:1"></span>${train}
       </div>
     </div>`;
+}
+
+
+// --- Gantt tab -------------------------------------------------------------------------------
+// Everything here comes ready-made from view.gantt: windows, worked weeks, forecast, slack.
+const weeksWord = n => `${n} week${Math.abs(n) === 1 ? "" : "s"}`;
+
+function drawGantt() {
+  const g = v.gantt;
+  const filters = [["all", "All"], ...g.weddings.map(w => [w.id, `Wedding ${w.id}`])];
+  $("gantt-filters").innerHTML = filters.map(([k, label]) =>
+    `<button class="small quiet" aria-pressed="${ui.gfilter === k}" data-act="gfilter" data-filter="${esc(k)}">${label}</button>`).join("");
+  $("gantt-legend").innerHTML = `
+    <li><span class="key k-window"></span>Planned window</li>
+    <li><span class="key k-actual"></span>Worked</li>
+    <li><span class="key k-forecast"></span>Forecast</li>
+    <li><span class="key k-due" aria-hidden="true">◆</span>Due week</li>
+    <li><svg class="i ring" aria-hidden="true"><use href="#i-rings"/></svg>Wedding day</li>
+    <li><span class="key k-now"></span>This week</li>
+    <li><span class="crit">Critical</span>No spare weeks</li>
+    ${g.staff.map(p => `<li><span class="key sc${p.color % 4}">${esc(p.initial)}</span>${esc(p.name)}</li>`).join("")}`;
+
+  const cols = `--weeks:${g.weeks}`;
+  const head = [`<div class="gh glabel">Task</div>`];
+  for (let n = 1; n <= g.weeks; n++) head.push(`<div class="gh${n === g.now ? " now" : ""}" ${n === g.now ? 'aria-current="true"' : ""}>${n}</div>`);
+  const rows = [];
+  for (const w of g.weddings) {
+    if (ui.gfilter !== "all" && ui.gfilter !== w.id) continue;
+    rows.push(`<div class="ggroup ${esc(w.id)}"><div class="glabel">${wed(w.id)} Wedding ${esc(w.id)} · week ${w.wedding_week}${w.status !== "planned" ? " · " + badge(w.status) : ""}</div>
+      <div class="gtrack">${trackMarks(g, w)}<svg class="i ring" style="grid-column:${w.wedding_week}" aria-label="Wedding ${esc(w.id)} in week ${w.wedding_week}"><use href="#i-rings"/></svg></div></div>`);
+    for (const r of w.rows) rows.push(drawGanttRow(g, w, r));
+  }
+  $("gantt").setAttribute("style", cols);
+  $("gantt").innerHTML = `<div class="ghead">${head.join("")}</div>${rows.join("")}`;
+}
+
+function trackMarks(g, w) {
+  return `<i class="gnow" style="grid-column:${g.now}"></i><i class="gwed" style="grid-column:${w.wedding_week}"></i>`;
+}
+
+function ganttNote(g, r) {
+  if (r.done_week) return r.done_week > r.due_week ? `Done week ${r.done_week}, ${weeksWord(r.done_week - r.due_week)} late` : `Done week ${r.done_week}`;
+  if (r.status === "closed") return "Never finished";
+  if (!r.assigned) return "Not queued";
+  if (r.forecast_finish == null) return "Forecast: won't finish in time";
+  const late = r.forecast_finish - r.due_week;
+  return `Forecast week ${r.forecast_finish}${late > 0 ? `, ${weeksWord(late)} late` : ""}`;
+}
+
+function drawGanttRow(g, w, r) {
+  const staff = Object.fromEntries(g.staff.map(p => [p.name, p]));
+  const block = (b, kind) => {
+    const who = b.staff[0] ? staff[b.staff[0].name] : null;
+    const names = b.staff.map(s => `${s.name} ${num(s.hours)} h`).join(", ");
+    return `<span class="gb ${kind} sc${who ? who.color % 4 : "x"}" style="grid-column:${b.week}" title="${kind === "actual" ? "Worked" : "Forecast"} week ${b.week}: ${esc(names)}">${who ? `<em>${esc(who.initial)}</em>` : ""}</span>`;
+  };
+  const note = ganttNote(g, r);
+  const details = [
+    `${r.id} ${r.name}${r.required ? " (required)" : ""}`,
+    `Due week ${r.due_week}; planned window week ${r.window.start}${r.window.end !== r.window.start ? " to " + r.window.end : ""}`,
+    r.done_week ? null : `${num(r.hours_left)} h left, ${r.assigned ? "assigned to " + r.assigned : "nobody assigned"}`,
+    note,
+    r.slack == null ? null : `Slack: ${r.slack < 0 ? weeksWord(-r.slack) + " short" : weeksWord(r.slack) + " spare"}${r.critical ? " (critical)" : ""}, about ${weeksWord(r.weeks_left)} of work left`,
+    r.depends_on.length ? `Needs ${r.depends_on.join(", ")} first` : null,
+  ].filter(Boolean);
+  const warn = r.forecast_late || (r.done_week && r.done_week > r.due_week) || r.status === "closed";
+  return `<div class="grow${r.critical ? " critical" : ""}${r.done_week ? " done" : ""}" tabindex="0" aria-label="${esc(details.join(". "))}">
+    <div class="glabel"><b>${esc(r.id)} ${esc(r.name)}</b>${r.required ? ` <span class="req">${icon("star")}<span class="sr">Required</span></span>` : ""}${r.critical ? ` <span class="crit">Critical</span>` : ""}
+      <small class="${warn ? "warn" : ""}">${warn ? icon("alert") : ""}${esc(note)}</small></div>
+    <div class="gtrack">${trackMarks(g, w)}
+      <span class="gwin" style="grid-column:${r.window.start} / ${r.window.end + 1}"></span>
+      ${r.actual.map(b => block(b, "actual")).join("")}${r.forecast.map(b => block(b, "forecast")).join("")}
+      <span class="gdue" style="grid-column:${r.due_week}" aria-hidden="true">◆</span>
+    </div>
+    <div class="gtip" aria-hidden="true">${details.map(d => `<div>${esc(d)}</div>`).join("")}</div>
+  </div>`;
 }
 
 // --- Popups ------------------------------------------------------------------------------------
@@ -497,6 +583,8 @@ document.addEventListener("click", e => {
   else if (act === "later") { ui.deferred = true; render(); }
   else if (act === "answer") { ui.deferred = false; render(); }
   else if (act === "filter") { ui.filter = el.dataset.filter; render(); }
+  else if (act === "gfilter") { ui.gfilter = el.dataset.filter; render(); }
+  else if (act === "tab") { ui.tab = el.dataset.tab; render(); $("tab-" + ui.tab).focus(); }
   else if (act === "card") { ui.card = el.dataset.wedding; render(); }
   else if (act === "card-done") { ui.card = null; render(); }
 });
@@ -517,6 +605,14 @@ document.addEventListener("change", e => {
   const task = el.dataset.task, was = el.dataset.was, to = el.value;
   if (was && !send({ type: "unqueue", staff: was, task }, el)) return;
   if (to && !send({ type: "queue", staff: to, task }, el) && was) send({ type: "queue", staff: was, task });
+});
+
+// Arrow keys move between the two tabs, as a tablist should.
+document.addEventListener("keydown", e => {
+  if (!e.target.matches?.('[role="tab"]') || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  ui.tab = ui.tab === "week" ? "gantt" : "week";
+  render();
+  $("tab-" + ui.tab).focus();
 });
 
 document.addEventListener("keydown", e => {

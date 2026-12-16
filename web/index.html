@@ -50,7 +50,12 @@
   </header>
   <div class="banner" id="banner" hidden></div>
 
-  <main>
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" id="tab-week" aria-controls="p-week" aria-selected="true" data-act="tab" data-tab="week">This week</button>
+    <button role="tab" id="tab-gantt" aria-controls="p-gantt" aria-selected="false" tabindex="-1" data-act="tab" data-tab="gantt">Gantt</button>
+  </nav>
+
+  <main id="p-week" role="tabpanel" aria-labelledby="tab-week">
     <div class="weddings" id="weddings"></div>
 
     <div class="work">
@@ -77,6 +82,18 @@
     <section class="panel" aria-labelledby="log-h">
       <header><h3 id="log-h">Last week</h3></header>
       <ul class="log" id="log"></ul>
+    </section>
+  </main>
+
+  <main id="p-gantt" role="tabpanel" aria-labelledby="tab-gantt" hidden>
+    <section class="panel" aria-labelledby="gantt-h">
+      <header>
+        <h2 id="gantt-h">Gantt chart</h2>
+        <div class="filters" role="group" aria-label="Show" id="gantt-filters"></div>
+      </header>
+      <ul class="glegend" id="gantt-legend" aria-label="Key"></ul>
+      <div class="scroll"><div class="gantt" id="gantt"></div></div>
+      <p class="muted" style="font-size:13px;margin-top:10px">Hover or tab to a row for details. Forecast assumes everyone's queue plays out as it is now, with 40-hour weeks after this one.</p>
     </section>
   </main>
 </section>

@@ -67,6 +67,7 @@ class Task:
     tier: str | None = None      # decor and music: the tier picked (charged when the task finishes)
     rushes: int = 0              # times this task was rushed
     rush_spent: float = 0        # dollars paid to rush it
+    work: dict[int, dict[str, float]] = field(default_factory=dict)   # week -> staff -> hours worked (Gantt)
 
 @dataclass
 class Wedding:
