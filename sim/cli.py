@@ -53,7 +53,7 @@ def print_status(v):
         if w["status"] == "planned":
             covers = [f"{r['risk']} ({r['cover'].lower()}) " + ("bought" if r["bought"] else f"${r['price']:,.0f}")
                       for r in w["risks"]]
-            print(f"  Cover: {'; '.join(covers)}")
+            print(f"  Risk management: {'; '.join(covers)}")
             for r in w["readiness"]:
                 print(f"  Day readiness: {r['task']} {r['cause']}: {r['odds']:.0%} chance of a problem")
     for s in v["staff"]:
@@ -79,7 +79,7 @@ HELP = f"""Commands:
   overtime <staff> on|off up to {OVERTIME_MAX_HOURS} hours this week, extra hours at {OVERTIME_PAY_MULT:g}x pay (resets weekly)
   train <staff>           send someone to training this week: no work, +{TRAINING_SPEED_GAIN:g} speed, +${TRAINING_RATE_RAISE:g}/h
   untrain <staff>         cancel this week's training
-  buy <wedding> <risk>    buy cover, e.g. buy A rain (rain, dj, officiant, vendors); prices rise
+  buy <wedding> <risk>    buy a backup plan, e.g. buy A rain (rain, dj, officiant, vendors); prices rise
                           from {RISK_RAMP_START_WEEKS} weeks before the wedding
   rush <task>             cut {RUSH_TIME_CUT:.0%} of a queued task's hours left; the hours saved cost
                           {RUSH_PAY_MULT:g}x the assigned person's rate, paid now ({RUSH_LIMIT} per task)
