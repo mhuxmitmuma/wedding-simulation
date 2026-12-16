@@ -96,3 +96,4 @@ class GameState:
     pending_fixes: list[str] = field(default_factory=list)    # wedding ids whose day waits on a fix prompt
     pending_tiers: list[str] = field(default_factory=list)    # task keys finished with no tier picked
     held_checks: list[str] = field(default_factory=list)      # wedding ids whose check waits on a pick
+    log: list[dict] = field(default_factory=list)            # every event so far, oldest first (see sim/game.py)

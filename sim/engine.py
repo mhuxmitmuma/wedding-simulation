@@ -64,6 +64,16 @@ def unqueue_task(state, staff_name, key):
     state.queues[staff_name].remove(key)
     task.assigned = []
 
+def move_task(state, staff_name, key, position):
+    """Move a task already in someone's queue to a new spot (0 = worked first)."""
+    queue = state.queues.get(staff_name, [])
+    if key not in queue:
+        raise ValueError(f"{key} isn't in {staff_name}'s queue.")
+    if not 0 <= position < len(queue):
+        raise ValueError(f"Pick a spot from 1 to {len(queue)}.")
+    queue.remove(key)
+    queue.insert(position, key)
+
 def set_overtime(state, staff_name, on):
     """Switch overtime on or off for the coming week. It resets after each week."""
     if staff_name not in state.staff:

@@ -147,6 +147,9 @@ HAPPINESS_LABELS = [            # lowest score for each label, highest first
     (0, "Disappointed"),
 ]
 
+# --- Screens (what the web page and terminal show) ----------------------------------
+AT_RISK_WEEKS = 1               # unfinished and due within this many weeks shows "At risk" (1 = due this week)
+
 # --- Tasks -----------------------------------------------------------------------
 # id, name, skill, effort range, depends on, lead weeks, required
 # Effort ranges were raised 1.5x in the Dec 2026 rebalance so tasks stretch staff past one week.
